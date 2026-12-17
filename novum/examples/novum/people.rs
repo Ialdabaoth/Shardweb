@@ -26,7 +26,7 @@ pub const GLASS: Ramp = [[30, 70, 80], [50, 120, 120], [90, 180, 170], [180, 240
 /// A gem that glows: drawn in this one colour, which the object lists as emissive.
 pub const GEM: [u8; 3] = [120, 255, 214];
 /// Slices above the head's middle where the face's top row (the lashes) is drawn.
-const FACE_UP: i32 = 2;
+const FACE_UP: i32 = 1;
 const LASH: [u8; 3] = [46, 26, 40];
 pub const SHINE: [u8; 3] = [255, 252, 244];
 const BLUSH: [u8; 3] = [244, 150, 146];
@@ -39,13 +39,12 @@ pub fn anime_face(iris: [[u8; 3]; 3]) -> Vec<(i32, i32, [u8; 3])> {
     let left = [
         (-5, 0, LASH), (-4, 0, LASH), (-3, 0, LASH),
         (-4, -1, SHINE), (-3, -1, iris[0]),
-        (-4, -2, iris[1]), (-3, -2, iris[1]),
-        (-4, -3, iris[2]), (-3, -3, iris[2]),
-        (-5, -4, BLUSH), (-4, -4, BLUSH),
+        (-4, -2, iris[2]), (-3, -2, iris[1]),
+        (-5, -3, BLUSH), (-4, -3, BLUSH),
     ];
     let mut f: Vec<(i32, i32, [u8; 3])> = left.to_vec();
     f.extend(left.iter().map(|&(x, z, c)| (-1 - x, z, c)));
-    f.push((0, -5, MOUTH));
+    f.push((0, -4, MOUTH));
     f
 }
 
@@ -155,7 +154,7 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 
 impl Figure {
     fn field(&self, p: V3) -> f32 {
-        self.parts.iter().fold(f32::MAX, |acc, q| if acc == f32::MAX { q.shape.d(p) } else { smin(acc, q.shape.d(p), 1.2) })
+        self.parts.iter().fold(f32::MAX, |acc, q| if acc == f32::MAX { q.shape.d(p) } else { smin(acc, q.shape.d(p), 0.6) })
     }
 
     /// Into slices, w x h px and `count` slices, the figure's (0, 0) at the sheet's middle.
@@ -197,16 +196,20 @@ impl Figure {
                         self.field(add(p, [0.0, e, 0.0])) - self.field(sub(p, [0.0, e, 0.0])),
                         self.field(add(p, [0.0, 0.0, e])) - self.field(sub(p, [0.0, 0.0, e])),
                     ]);
-                    // trim: trimmed cloth at its edge across the cloth (side to side, up and down; not through it)
-                    let edge = m.trimmed() && [(1, 0), (-1, 0)].iter().any(|&(a, c)| get(x + a, y, z + c) != Some(m))
-                        || m.trimmed() && [(0, 1), (0, -1)].iter().any(|&(a, c)| get(x + a, y, z + c) != Some(m));
+                    // trim: trimmed cloth at its edge across the cloth (not through it)
+                    // (only along the hem and the top: a border all round makes a small piece all bronze)
+                    let edge = m.trimmed() && [(0, 1), (0, -1)].iter().any(|&(a, c)| get(x + a, y, z + c) != Some(m));
                     let ramp = if edge { &BRONZE } else { m.ramp() };
                     // a little darker where something hangs over it (under the hair, under the apron's bib)
                     let over = (1..=2).any(|k| get(x, y, z + k).is_some_and(|o| o != m && o != Mat::Gem && (o == Mat::Hair || o == Mat::Apron)));
                     // a fill light from the camera's side, as in the old games' upper-left-front light: the sun can
                     // stand behind a figure that faces us, and a face must still read (skin most of all)
                     let fill = match m { Mat::Skin => 0.3, Mat::Hair => 0.12, _ => 0.1 } * (0.5 + 0.5 * n[1].max(0.0));
-                    let t = lit_std(n, LIGHT) + fill - if over { 0.12 } else { 0.0 };
+                    // where two materials meet, the edge is a band darker: the parts are told apart by soft inner
+                    // lines, not black outlines
+                    let seam = !edge && !matches!(m, Mat::Bronze | Mat::Gem | Mat::Glass)
+                        && [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|&(a, b, c)| get(x + a, y + b, z + c).is_some_and(|o| o != m && o != Mat::Gem));
+                    let t = lit_std(n, LIGHT) + fill - if over { 0.12 } else { 0.0 } - if seam { 0.14 } else { 0.0 };
                     s.set_lit(z, x, y, ramp, n, t);
                 }
             }
@@ -308,47 +311,52 @@ pub fn smith() -> Figure {
         p.push(boxy([hh[0] + sx * 2.5, hh[1], hh[2]], [0.5, 2.95, 2.95], 0.5, Mat::Bronze));
     }
     p.push(boxy(hh, [3.9, 2.6, 2.6], 0.8, Mat::Iron));
-    let hand = [4.9, 1.4, 12.2];
+    let hand = [5.4, 1.5, 12.0];
+    let lhand = [-5.3, 1.1, 12.2];
     // gloves: big hands (the right one round the haft), bronze cuffs
     p.push(ell(hand, [1.65, 1.65, 1.6], Mat::Gloves));
-    p.push(ell([-4.7, 1.1, 12.4], [1.6, 1.6, 1.55], Mat::Gloves));
+    p.push(ell(lhand, [1.6, 1.6, 1.55], Mat::Gloves));
     p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
     p.push(ell(add(hand, [-0.35, -0.25, 2.8]), [0.75, 0.75, 0.6], Mat::Bronze));
-    for (sx, w) in [(1.0f32, hand), (-1.0, [-4.7, 1.1, 12.4])] {
+    for (sx, w) in [(1.0f32, hand), (-1.0, lhand)] {
         p.push(tube(add(w, [-sx * 0.2, -0.3, 1.2]), add(w, [-sx * 0.3, -0.4, 2.2]), 1.35, 1.3, Mat::Bronze));
-        // the forearm, bare, and the rolled sleeve above the elbow
-        let elbow = [sx * 4.4, 0.2, 15.8];
-        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, 1.05, 1.15, Mat::Skin));
-        p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.55, 1.55, Mat::Shirt));
-        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * 3.5, 0.0, 19.0], 1.35, 1.5, Mat::Shirt));
+        // the arm held a little out from the body: bare forearm, the sleeve rolled above the elbow, a puffed
+        // shoulder
+        let elbow = [sx * 4.8, 0.1, 15.6];
+        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, 1.0, 1.1, Mat::Skin));
+        p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.5, 1.5, Mat::Shirt));
+        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * 3.9, 0.0, 18.6], 1.2, 1.3, Mat::Shirt));
+        p.push(ell([sx * 3.6, 0.0, 18.8], [1.7, 1.7, 1.5], Mat::Shirt));
     }
     // charms on the belt at the left hip: two short bronze cords with a bead each
-    for (k, dx) in [(0, -3.3f32), (1, -2.6)] {
+    for (k, dx) in [(0, -3.0f32), (1, -2.3)] {
         let top = [dx, 1.9, 12.0];
         let end = [dx - 0.2, 2.3, 9.6 - k as f32 * 0.9];
         p.push(ell(end, [0.6, 0.6, 0.7], if k == 0 { Mat::Gem } else { Mat::Bronze }));
         p.push(tube(top, end, 0.3, 0.3, Mat::Bronze));
     }
-    // the apron: a bib from the chest down past the knees, over everything in front
-    p.push(boxy([0.0, 2.45, 13.0], [2.9, 0.55, 5.6], 0.5, Mat::Apron));
-    p.push(boxy([0.0, 2.25, 17.4], [2.3, 0.5, 1.4], 0.4, Mat::Apron));
-    // belt with a bronze buckle
-    p.push(boxy([0.0, 2.75, 12.6], [0.9, 0.4, 0.75], 0.2, Mat::Bronze));
-    p.push(Part { shape: Shape::And(Box::new(Shape::Ell([0.0, 0.1, 12.6], [3.9, 2.85, 3.0])), Box::new(Shape::Boxy([0.0, 0.0, 12.6], [9.0, 9.0, 0.7], 0.0))), mat: Mat::Apron });
-    // torso and hips
-    p.push(ell([0.0, 0.0, 16.4], [3.4, 2.4, 3.6], Mat::Shirt));
-    p.push(ell([0.0, 0.0, 12.4], [3.6, 2.5, 2.0], Mat::Trousers));
-    // legs: baggy, wider at the knee, into the boots
+    // the apron: a narrow bib on the chest and a short skirt from the belt to above the knee, so the waist and the
+    // legs show
+    p.push(boxy([0.0, 2.2, 17.0], [1.9, 0.5, 1.5], 0.4, Mat::Apron));
+    p.push(boxy([0.0, 2.55, 10.9], [2.6, 0.5, 2.0], 0.4, Mat::Apron));
+    // belt with a bronze buckle, round the waist
+    p.push(boxy([0.0, 2.45, 12.8], [0.9, 0.4, 0.75], 0.2, Mat::Bronze));
+    p.push(Part { shape: Shape::And(Box::new(Shape::Ell([0.0, 0.0, 12.8], [3.25, 2.4, 3.0])), Box::new(Shape::Boxy([0.0, 0.0, 12.8], [9.0, 9.0, 0.7], 0.0))), mat: Mat::Apron });
+    // torso: chest, a narrow waist, hips
+    p.push(ell([0.0, 0.0, 17.2], [3.2, 2.2, 2.4], Mat::Shirt));
+    p.push(ell([0.0, 0.0, 14.6], [2.5, 1.9, 1.8], Mat::Shirt));
+    p.push(ell([0.0, 0.0, 11.9], [3.2, 2.2, 1.7], Mat::Trousers));
+    // legs: apart, a little baggy at the knee, into the boots
     for sx in [-1.0f32, 1.0] {
-        let hip = [sx * 1.8, 0.0, 12.0];
-        let knee = [sx * 2.2, 0.4, 7.8];
-        let ankle = [sx * 2.3, 0.0, 4.6];
+        let hip = [sx * 1.7, 0.0, 11.6];
+        let knee = [sx * 2.2, 0.4, 7.6];
+        let ankle = [sx * 2.4, 0.0, 4.6];
         // boots: a tall shaft with a bronze band at the top, a broad toe
-        p.push(tube(ankle, add(ankle, [0.0, 0.0, 0.5]), 1.85, 1.85, Mat::Bronze));
-        p.push(tube([sx * 2.3, 0.2, 1.4], ankle, 1.7, 1.75, Mat::Boots));
-        p.push(ell([sx * 2.3, 1.0, 1.3], [1.8, 2.7, 1.35], Mat::Boots));
-        p.push(tube(hip, knee, 1.9, 2.15, Mat::Trousers));
-        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 2.15, 1.7, Mat::Trousers));
+        p.push(tube(ankle, add(ankle, [0.0, 0.0, 0.5]), 1.75, 1.75, Mat::Bronze));
+        p.push(tube([sx * 2.4, 0.2, 1.4], ankle, 1.6, 1.65, Mat::Boots));
+        p.push(ell([sx * 2.4, 1.0, 1.3], [1.7, 2.6, 1.35], Mat::Boots));
+        p.push(tube(hip, knee, 1.6, 1.8, Mat::Trousers));
+        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8, 1.45, Mat::Trousers));
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
     let new_head = [0.0, 0.3, 24.0];
