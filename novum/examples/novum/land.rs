@@ -149,7 +149,7 @@ impl Land {
         Some(BASE + lvl * self.hs)
     }
 
-    fn stream(&self, px: f32, py: f32) -> bool {
+    pub fn stream(&self, px: f32, py: f32) -> bool {
         let (s, _) = self.smooth(px, py, |i| (self.flags[i] >> 1 & 1) as f32);
         s > 0.5
     }

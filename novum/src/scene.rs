@@ -149,6 +149,9 @@ pub struct Sight {
     pub rows: u32,
     pub cell: f32,
     pub cells: Vec<[u8; 2]>,
+    /// 0..1: how much of what sight leaves out is still drawn, darkening (1 at the moment one steps in, so the
+    /// world goes out over a moment and does not blink out).
+    pub fade: f32,
 }
 pub const SIGHT_MAX: u32 = 1024;
 

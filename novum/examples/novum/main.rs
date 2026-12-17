@@ -14,6 +14,7 @@ mod cave;
 mod land;
 #[allow(dead_code)]
 mod ecology;
+mod insects;
 #[allow(dead_code)]
 mod grow;
 mod field;
@@ -259,6 +260,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         }
         "lightlab" => lightlab(assets),
         "cave" => cave_walk(assets, args),
+        "bugs" => bug_meadow(assets, args),
         "shard" => shard_view(assets, args),
         "timelapse" => timelapse(assets, args),
         other => Err(format!("unknown scene {other}: there are square, fight-test and lightlab")),
@@ -294,6 +296,165 @@ fn lightlab(assets: &Assets) -> Result<Setup, String> {
     scene.day_secs = std::env::var("DAY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     scene.focus = [180.0, 140.0];
     Ok(Setup { scale: 3.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// Insects (insects.rs) over seed 7's meadow by a lake: a walker strolls through the flowers and along the water,
+/// and the bugs scatter (or, bees by their flowers, swarm) and drift back. DAY sets the hour; after about 0.72 the
+/// fireflies come out. BUGS_AT=x,y puts the stroll somewhere else.
+fn bug_meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
+    use susuki::scene::{Motion, Object};
+    let mut setup = shard_view(assets, args)?;
+    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
+    let spacing = app::tilted(setup.tilt).1;
+    let scene = &mut setup.scene;
+    let world = scene.world;
+    let flower_defs: Vec<usize> = ["grown-daisy", "grown-lupine", "grown-sunflower"].iter().filter_map(|id| assets.def(id)).collect();
+    let flowers: Vec<[f32; 2]> = scene.objects.iter().filter(|o| flower_defs.contains(&o.def)).map(|o| o.pos).collect();
+    let mut water = Vec::new();
+    let mut y = 2.0;
+    while y < world[1] {
+        let mut x = 2.0;
+        while x < world[0] {
+            if land.water(x, y).is_some() || land.top(x, y) > 0.0 && land.stream(x, y) {
+                water.push([x, y]);
+            }
+            x += 4.0;
+        }
+        y += 4.0;
+    }
+    // the stroll's middle: where flowers and water are both close, unless told
+    let centre = std::env::var("BUGS_AT").ok().and_then(|v| {
+        let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        (p.len() == 2).then(|| [p[0], p[1]])
+    }).unwrap_or_else(|| {
+        let mut best = (f32::MIN, [world[0] * 0.5, world[1] * 0.5]);
+        let mut y = 40.0;
+        while y < world[1] - 40.0 {
+            let mut x = 40.0;
+            while x < world[0] - 40.0 {
+                let c = [x, y];
+                let f = flowers.iter().filter(|p| (p[0] - x).powi(2) + (p[1] - y).powi(2) < 50.0 * 50.0).count() as f32;
+                let w = water.iter().filter(|p| (p[0] - x).powi(2) + (p[1] - y).powi(2) < 45.0 * 45.0).count() as f32;
+                let score = f.min(30.0) + w.min(40.0) * 0.6 + if w > 0.0 && f > 4.0 { 20.0 } else { 0.0 };
+                if score > best.0 && land.water(x, y).is_none() && !land.stream(x, y) {
+                    best = (score, c);
+                }
+                x += 12.0;
+            }
+            y += 12.0;
+        }
+        best.1
+    });
+    let near = |list: &Vec<[f32; 2]>, r: f32| -> Vec<[f32; 2]> { list.iter().copied().filter(|p| (p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2) < r * r).collect() };
+    let (fl, wa) = (near(&flowers, 70.0), near(&water, 80.0));
+    println!("bugs at {centre:?}: {} flowers, {} water spots near ({} flowers, {} water spots on the shard)", fl.len(), wa.len(), flowers.len(), water.len());
+    let counts = [14, 9, 40, if wa.is_empty() { 0 } else { 5 }];
+    let bugs = insects::Insects::new(assets, &mut scene.objects, fl.clone(), wa.clone(), centre, counts, spacing);
+    let walker_def = assets.def("swordsman-run").ok_or("no swordsman-run")?;
+    scene.objects.push(Object { def: walker_def, paint: 0, pos: centre, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    let walker = scene.objects.len() - 1;
+    // the stroll: in from the west, through the flowers, along by the water, out to the east
+    let target = |list: &Vec<[f32; 2]>| list.iter().copied().min_by(|a, b| {
+        let da = (a[0] - centre[0]).powi(2) + (a[1] - centre[1]).powi(2);
+        let db = (b[0] - centre[0]).powi(2) + (b[1] - centre[1]).powi(2);
+        da.total_cmp(&db)
+    });
+    let mut path = vec![[centre[0] - 70.0, centre[1] + 10.0], [centre[0] - 25.0, centre[1]]];
+    if let Some(f) = target(&fl) {
+        path.push(f);
+    }
+    if let Some(w) = target(&wa) {
+        path.push([w[0], w[1] + 10.0]);
+    }
+    path.push([centre[0] + 70.0, centre[1] - 10.0]);
+    let night = scene.day.is_some_and(|d| !(0.24..0.72).contains(&d));
+    let walk = BugWalk { land, bugs, walker, path, leg: 0, pos: [0.0; 2], spacing, pause: 0.0, wait: 3.0, night, rest: Vec::new(), stirred: 0.0 };
+    let mut walk = walk;
+    walk.pos = walk.path[0];
+    scene.focus = centre;
+    setup.play = Some(Box::new(walk));
+    setup.scale = 3.0;
+    Ok(setup)
+}
+
+struct BugWalk {
+    land: &'static land::Land,
+    bugs: insects::Insects,
+    walker: usize,
+    path: Vec<[f32; 2]>,
+    leg: usize,
+    pos: [f32; 2],
+    spacing: f32,
+    pause: f32,
+    /// Seconds the walker waits at the start, so the bugs are seen settled first.
+    wait: f32,
+    night: bool,
+    /// How far off their paths the bugs were: before the walker came, and the most while it passed.
+    rest: Vec<f32>,
+    stirred: f32,
+}
+
+impl Play for BugWalk {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        const SPEED: f32 = 26.0;
+        if self.wait > 0.0 {
+            self.wait -= dt;
+            if self.wait <= 0.0 {
+                self.rest.push(self.bugs.displaced());
+            }
+        } else if self.leg + 1 >= self.path.len() {
+            self.pause += dt;
+        } else {
+            let to = self.path[self.leg + 1];
+            let d = [to[0] - self.pos[0], to[1] - self.pos[1]];
+            let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            if len <= SPEED * dt {
+                self.pos = to;
+                self.leg += 1;
+            } else {
+                self.pos = [self.pos[0] + d[0] / len * SPEED * dt, self.pos[1] + d[1] / len * SPEED * dt];
+                scene.objects[self.walker].turn = susuki::scene::facing(d);
+            }
+        }
+        let l = self.land;
+        let o = &mut scene.objects[self.walker];
+        o.pos = self.pos;
+        o.alt = l.stand(self.pos[0], self.pos[1]) * self.spacing;
+        scene.focus = self.pos;
+        let ground = |x: f32, y: f32| l.stand(x, y);
+        self.bugs.update(scene, &[self.pos], &ground, self.night, dt);
+        if self.wait <= 0.0 && self.pause == 0.0 {
+            self.stirred = self.stirred.max(self.bugs.displaced());
+        }
+        if self.pause > 4.0 && self.rest.len() == 1 {
+            self.rest.push(self.bugs.displaced());
+        }
+    }
+    fn done(&self) -> bool {
+        self.pause > 4.5
+    }
+    fn report(&self, cut: bool) -> bool {
+        let before = self.rest.first().copied().unwrap_or(f32::NAN);
+        let after = self.rest.get(1).copied().unwrap_or(f32::NAN);
+        let checks = [
+            ("bugs keep to their paths before the walker comes", before < 1.0),
+            ("the walker stirs them up", self.stirred > 4.0),
+            ("they are back on their paths after it has gone", after < 2.0),
+        ];
+        let mut ok = true;
+        for (what, pass) in checks {
+            println!("{} {what}", if pass { "PASS" } else { "FAIL" });
+            ok &= pass;
+        }
+        println!("off their paths: {before:.2} px settled, {:.1} px at most while passing, {after:.2} px after; {} bugs", self.stirred, self.bugs.bugs.len());
+        ok || cut
+    }
+    fn focus(&self) -> [f32; 2] {
+        self.pos
+    }
 }
 
 /// The cavern proof: a cavern shard's rock (cave.rs) as terrain. A walker with a lamp starts on the roof's meadow,
@@ -348,7 +509,7 @@ fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
     let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new(), sight_key: None };
     let mut walk = walk;
     walk.pos = walk.path[0].0;
-    walk.place(&mut scene, 0.0);
+    walk.place(&mut scene, 0.0, 0.0);
     scene.focus = walk.pos;
     Ok(Setup { play: Some(Box::new(walk)), scale: 3.0, tilt, ..Setup::new(scene) })
 }
@@ -529,19 +690,14 @@ const CAVE_SPEED: f32 = 40.0;
 const CUT_ABOVE: f32 = 22.0;
 /// How far the hollow one stands in is followed, in px.
 const SIGHT_REACH: f32 = 90.0;
+/// Seconds the world outside takes to go dark as one steps under the rock.
+const SIGHT_FADE: f32 = 0.6;
 
 impl CaveWalk {
-    /// Under the skylight's shaft, still inside the hall: rock is close all round.
-    fn near_cover(&self) -> bool {
-        (0..8).all(|k| {
-            let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            self.rock.covered([self.pos[0] + a.cos() * 14.0, self.pos[1] + a.sin() * 14.0])
-        })
-    }
     fn under(&self) -> bool {
         self.path[self.leg].1
     }
-    fn place(&mut self, scene: &mut Scene, cam_angle: f32) {
+    fn place(&mut self, scene: &mut Scene, cam_angle: f32, dt: f32) {
         let under = self.under();
         let h = self.rock.ground(self.pos, under);
         let o = &mut scene.objects[self.walker];
@@ -557,17 +713,23 @@ impl CaveWalk {
         scene.cut = None;
         // inside means under the rock: in a skylight's shaft or out on open ground the whole world is drawn, but
         // what was seen is still remembered
-        let inside = std::env::var("NO_SIGHT").is_err() && under && (self.rock.covered(self.pos) || self.memory.iter().any(|&m| m) && !self.rock.covered(self.pos) && self.near_cover());
+        let inside = std::env::var("NO_SIGHT").is_err() && under && self.rock.in_cavern(self.pos);
         // worked out again only when the walker steps into another cell (or the camera turns): what is in sight
         // does not flutter as they move within one
         let key = (self.pos[0].round() as i32, self.pos[1].round() as i32, (cam_angle * 16.0).round() as i32);
         if !inside {
             scene.sight = None;
             self.sight_key = None;
-        } else if self.sight_key != Some(key) || scene.sight.is_none() {
-            self.sight_key = Some(key);
-            let toward = [cam_angle.sin(), cam_angle.cos()];
-            scene.sight = Some(self.rock.sight(self.pos, toward, SIGHT_REACH, app::SIGHT_KNEE as u8, &mut self.memory));
+        } else {
+            let fade = match &scene.sight { Some(s) => (s.fade - dt / SIGHT_FADE).max(0.0), None => 1.0 };
+            if self.sight_key != Some(key) || scene.sight.is_none() {
+                self.sight_key = Some(key);
+                let toward = [cam_angle.sin(), cam_angle.cos()];
+                scene.sight = Some(self.rock.sight(self.pos, toward, SIGHT_REACH, app::SIGHT_KNEE as u8, &mut self.memory));
+            }
+            if let Some(s) = &mut scene.sight {
+                s.fade = fade;
+            }
         }
         if let (Some(s), Ok(path), true) = (&scene.sight, std::env::var("SIGHT_DUMP"), self.leg == 4) {
             let px: Vec<u8> = s.cells.iter().flat_map(|c| match c[1] { 1 => [c[0], 200, 60, 255], 2 => [40, 40, 120, 255], _ => [0, 0, 0, 255] }).collect();
@@ -599,7 +761,7 @@ impl Play for CaveWalk {
                 scene.objects[self.walker].turn = susuki::scene::facing(d);
             }
         }
-        self.place(scene, cam_angle);
+        self.place(scene, cam_angle, dt);
         if let (Some(s), Some(last)) = (&scene.sight, self.seen.last()) {
             if !self.in_sight.iter().any(|v| v.0 == last.0) {
                 self.in_sight.push((last.0, s.cells.iter().filter(|c| c[1] == 1).count()));

@@ -73,6 +73,7 @@ const SHADOW: u32 = 8u;
 const OBJECT: u32 = 16u;
 const TERRAIN: u32 = 32u;  // ground heightfield: solid all the way down
 const MEMORY: u32 = 64u;   // a remembered place, not in sight now (slices.wgsl)
+const FADING: u32 = 128u;  // out of sight, fading away (slices.wgsl)
 // A shining effect pixel is a lamp of this light scale: its halo reaches 4 px times this.
 const GLOW_K: u32 = 2u;
 // In the 1/8-size masks: the largest lamp scale in reach in the low two bits, and this bit where shining effect
@@ -541,10 +542,11 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
       let c = vec2<i32>(floor(w / g.sight.x));
       var v = vec2<u32>(0u);
       if (c.x >= 0 && c.y >= 0 && c.x < size.x && c.y < size.y) { v = textureLoad(sight_tex, c, 0).rg; }
-      if (v.y == 0u) { out = vec3<f32>(0.0); }
+      if (v.y == 0u) { out = floor(out * g.sight.w); }
       mem = v.y == 2u;
       base = ground;
     }
+    if (object && (me.g & FADING) != 0u) { out = floor(out * g.sight.w); }
     if (mem) {
       let grey = dot(base, vec3<f32>(0.3, 0.59, 0.11));
       out = floor(mix(vec3<f32>(grey), base, 0.3) * 0.38 + vec3<f32>(4.0, 6.0, 14.0));

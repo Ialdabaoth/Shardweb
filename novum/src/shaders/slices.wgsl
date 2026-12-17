@@ -78,6 +78,7 @@ const LAMP: u32 = 4u;      // glows: stays full bright and casts a halo
 const SHADOW: u32 = 8u;    // ground shadow, not part of an object
 const OBJECT: u32 = 16u;   // an object pixel (bits 0-1 hold the object's light scale)
 const MEMORY: u32 = 64u;   // drawn from memory (Scene::sight): the light pass greys it
+const FADING: u32 = 128u;  // left out by sight but still fading away: the light pass darkens it
 
 // Trodden grass: right under a pusher only the slices up to TREAD px above the ground are left (twice as many
 // where it presses half as hard, and so on), and they lose TREAD_SHADE of their brightness.
@@ -296,9 +297,11 @@ fn fs(in: Varying) -> Targets {
   if (g.sight.y > 0.5) {
     let shadow = (flags & 256u) != 0u;
     let v = sight_at(in.pos.xy, select(in.lift, 0.0, shadow), in.at);
-    if (v.y == 0u) { discard; }
-    if (!shadow && v.x != 255u && f32(in.misc.z) > f32(v.x)) { discard; }
-    if (v.y == 2u) { remembered = MEMORY; }
+    let out_of_sight = v.y == 0u || (!shadow && v.x != 255u && f32(in.misc.z) > f32(v.x));
+    if (out_of_sight) {
+      if (g.sight.w <= 0.0) { discard; }
+      remembered = FADING;
+    } else if (v.y == 2u) { remembered = MEMORY; }
   }
   if ((flags & 256u) != 0u) {
     out.colour = vec4<f32>(0.0, 0.0, 0.0, 1.0);

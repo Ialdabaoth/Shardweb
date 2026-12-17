@@ -346,7 +346,7 @@ impl Cave {
                 cells[i] = [if air(i) { 0 } else { knee }, 2];
             }
         }
-        susuki::scene::Sight { cols: SIZE as u32, rows: SIZE as u32, cell: 1.0, cells }
+        susuki::scene::Sight { cols: SIZE as u32, rows: SIZE as u32, cell: 1.0, cells, fade: 0.0 }
     }
 
     /// Under the rock here (in the hollow, not the open shaft of a skylight or a trench open to the sky).
@@ -357,6 +357,16 @@ impl Cave {
         }
         let i = self.at(x, y);
         self.hollow[i] > 0.0 && self.top[i] > self.hollow[i] && !self.sky[i]
+    }
+
+    /// In the cavern: under the rock, or in the open shaft of a skylight inside it.
+    pub fn in_cavern(&self, p: [f32; 2]) -> bool {
+        let (x, y) = (p[0].round() as i32, p[1].round() as i32);
+        if x < 0 || y < 0 || x >= SIZE as i32 || y >= SIZE as i32 {
+            return false;
+        }
+        let i = self.at(x, y);
+        self.sky[i] || self.hollow[i] > 0.0 && self.top[i] > self.hollow[i]
     }
 
     /// Something solid above this place at height z: the light of the sky does not reach it.

@@ -454,7 +454,7 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
         wind2: [wind.gust_len, wind.gust_speed, scene.pushers.len().min(MAX_PUSHERS) as f32, scene.cut.map_or(0.0, |c| c.height.max(1.0))],
         pushers,
         blink,
-        sight: scene.sight.as_ref().map_or([1.0, 0.0, 0.0, 0.0], |s| [s.cell.max(0.01), 1.0, SIGHT_KNEE, 0.0]),
+        sight: scene.sight.as_ref().map_or([1.0, 0.0, 0.0, 0.0], |s| [s.cell.max(0.01), 1.0, SIGHT_KNEE, s.fade.clamp(0.0, 1.0)]),
     }
 }
 

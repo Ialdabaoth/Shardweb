@@ -128,7 +128,7 @@ pub struct Globals {
     /// Rain 0..1, fog 0..1, the dither pattern's size (0: noise), steps of brightness in a light.
     pub weather: [f32; 4],
     /// Sight (`Scene::sight`): cell size in world px, 1 when on, knee: the height in slices a wall left as a stub
-    /// is drawn to, unused.
+    /// is drawn to, and how much of what it leaves out is still drawn (fading out).
     pub sight: [f32; 4],
 }
 
