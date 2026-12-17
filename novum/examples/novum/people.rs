@@ -25,8 +25,29 @@ pub const WOOD: Ramp = [[70, 40, 40], [118, 72, 52], [160, 108, 70], [200, 150, 
 pub const GLASS: Ramp = [[30, 70, 80], [50, 120, 120], [90, 180, 170], [180, 240, 220]];
 /// A gem that glows: drawn in this one colour, which the object lists as emissive.
 pub const GEM: [u8; 3] = [120, 255, 214];
-const EYE_DARK: [u8; 3] = [44, 30, 52];
-const EYE_IRIS: [u8; 3] = [64, 132, 150];
+/// Slices above the head's middle where the face's top row (the lashes) is drawn.
+const FACE_UP: i32 = 2;
+const LASH: [u8; 3] = [46, 26, 40];
+pub const SHINE: [u8; 3] = [255, 252, 244];
+const BLUSH: [u8; 3] = [244, 150, 146];
+const MOUTH: [u8; 3] = [178, 92, 96];
+
+/// An anime face at sprite size: big eyes set low (a lash over three px of iris, darkest at the top, the light
+/// catching the outer top), blush under them, a mouth of one px. `iris`: dark, middle, light.
+pub fn anime_face(iris: [[u8; 3]; 3]) -> Vec<(i32, i32, [u8; 3])> {
+    // the left eye (x from the middle line, which runs between px -1 and 0); the right is its mirror
+    let left = [
+        (-5, 0, LASH), (-4, 0, LASH), (-3, 0, LASH),
+        (-4, -1, SHINE), (-3, -1, iris[0]),
+        (-4, -2, iris[1]), (-3, -2, iris[1]),
+        (-4, -3, iris[2]), (-3, -3, iris[2]),
+        (-5, -4, BLUSH), (-4, -4, BLUSH),
+    ];
+    let mut f: Vec<(i32, i32, [u8; 3])> = left.to_vec();
+    f.extend(left.iter().map(|&(x, z, c)| (-1 - x, z, c)));
+    f.push((0, -5, MOUTH));
+    f
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mat {
@@ -122,8 +143,8 @@ pub struct Part {
 /// A figure: its parts (the first that holds a voxel colours it) and its face.
 pub struct Figure {
     pub parts: Vec<Part>,
-    /// Eye middles (x, z) on the head's front, and the head's middle (to look for the face from).
-    pub eyes: Vec<[f32; 2]>,
+    /// The face, painted on the front of the head: (x, z) from the head's middle, colour.
+    pub face: Vec<(i32, i32, [u8; 3])>,
     pub head: V3,
 }
 
@@ -190,14 +211,19 @@ impl Figure {
                 }
             }
         }
-        // the face: on the skin at the front of the head, each eye two px tall, dark over its colour
-        for e in &self.eyes {
-            let x = (e[0] + w as f32 * 0.5).floor() as i32;
-            for (dz, c) in [(2, EYE_DARK), (1, EYE_IRIS), (0, EYE_IRIS)] {
-                let z = e[1].floor() as i32 + dz;
-                let y = ((self.head[1] + h as f32 * 0.5) as i32..h as i32).rev().find(|&y| get(x, y, z).is_some());
-                if let Some(y) = y {
-                    // the front px and the one behind it: the camera looks down on the face, and sees both
+        // the face: each of its px on the frontmost skin of the head there, and the px behind it (the camera looks
+        // down on the face and sees both)
+        let (hx, hz) = ((self.head[0] + w as f32 * 0.5).floor() as i32, self.head[2].floor() as i32);
+        let back = (self.head[1] + h as f32 * 0.5) as i32;
+        // The camera looks down at about 40 degrees, so slices are drawn squashed together (three slices to about
+        // two rows of screen): a face drawn one px a slice loses rows. Each row of the face is drawn over one and a
+        // half slices instead, alternately two and one, which comes back to about one screen row each.
+        for &(u, v, c) in &self.face {
+            let x = hx + u;
+            let top = hz + FACE_UP + (v as f32 * 1.5).round() as i32;
+            let bottom = hz + FACE_UP + ((v - 1) as f32 * 1.5).round() as i32 + 1;
+            for z in bottom.min(top)..=top {
+                if let Some(y) = (back..h as i32).rev().find(|&y| get(x, y, z).is_some()) {
                     for b in 0..2 {
                         if get(x, y - b, z) == Some(Mat::Skin) {
                             s.set(z, x, y - b, c);
@@ -226,7 +252,7 @@ fn boxy(c: V3, h: V3, r: f32, mat: Mat) -> Part {
 /// in its face.
 pub fn smith() -> Figure {
     let head = [0.0, 0.3, 26.4];
-    let hr = [4.5, 4.1, 4.8];
+    let hr = [5.2, 4.2, 4.6];
     let mut p = Vec::new();
     // the face's features first, so nothing swallows them: goggles on the brow
     for sx in [-1.0f32, 1.0] {
@@ -240,29 +266,34 @@ pub fn smith() -> Figure {
     });
     // the tail: a bronze ring high at the back, then the hair rising and falling behind in a thick tapering lock
     let ring = [0.0, head[1] - 3.6, head[2] + 3.4];
-    p.push(tube(ring, add(ring, [0.0, -0.9, 0.5]), 1.25, 1.25, Mat::Bronze));
+    p.push(tube(add(ring, [-0.5, 0.0, 0.0]), add(ring, [0.5, -0.9, 0.5]), 1.5, 1.5, Mat::Bronze));
     let tail = [add(ring, [0.0, -0.8, 0.6]), add(ring, [0.0, -3.0, 1.4]), add(ring, [0.3, -4.6, -1.0]), add(ring, [0.6, -5.0, -5.0]), add(ring, [0.3, -4.4, -9.0]), add(ring, [-0.2, -3.6, -12.0])];
     let radii = [1.5, 2.1, 2.2, 1.9, 1.4, 0.6];
     for k in 0..tail.len() - 1 {
-        p.push(tube(tail[k], tail[k + 1], radii[k], radii[k + 1], Mat::Hair));
+        for dx in [-0.9f32, 0.9] {
+            let spread = 1.0 + 0.6 * k as f32 / tail.len() as f32;
+            p.push(tube(add(tail[k], [dx * spread, 0.0, 0.0]), add(tail[k + 1], [dx * spread * 1.1, 0.0, 0.0]), radii[k] * 1.15, radii[k + 1] * 1.15, Mat::Hair));
+        }
     }
     // bangs: locks hanging over the brow, and longer ones down past the cheeks
-    for (x, down, fwd) in [(-3.0f32, 2.6f32, 0.0f32), (-1.1, 1.7, 0.3), (1.1, 2.0, 0.3), (3.0, 2.4, 0.0)] {
+    for (x, down, fwd) in [(-4.2f32, 3.2f32, 0.0f32), (-2.2, 1.6, 0.3), (0.0, 1.3, 0.4), (2.2, 1.7, 0.3), (4.2, 3.1, 0.0)] {
         let a = [x * 0.8, head[1] + 2.6, head[2] + 4.2];
         p.push(tube(a, [x, head[1] + 3.9 + fwd, head[2] + 4.2 - down], 1.1, 0.35, Mat::Hair));
     }
     for sx in [-1.0f32, 1.0] {
-        p.push(tube([sx * 3.6, head[1] + 1.0, head[2] + 2.5], [sx * 3.9, head[1] + 1.8, head[2] - 4.2], 1.2, 0.4, Mat::Hair));
+        p.push(tube([sx * 5.4, head[1] - 1.2, head[2] + 2.5], [sx * 5.6, head[1] - 0.8, head[2] - 4.4], 1.2, 0.45, Mat::Hair));
     }
     // the hair's mass: the head grown a little, up and back, with the face left open in front
     p.push(Part {
         shape: Shape::Cut(
-            Box::new(Shape::Ell(add(head, [0.0, -0.5, 0.8]), add(hr, [0.6, 0.7, 0.5]))),
-            Box::new(Shape::Boxy([0.0, head[1] + 4.0, head[2] - 2.0], [3.6, 3.0, 3.6], 1.2)),
+            Box::new(Shape::Ell(add(head, [0.0, -0.5, 0.8]), add(hr, [1.0, 0.8, 0.6]))),
+            Box::new(Shape::Boxy([0.0, head[1] + 4.0, head[2] - 2.0], [5.0, 3.0, 3.6], 1.2)),
         ),
         mat: Mat::Hair,
     });
     p.push(ell(head, hr, Mat::Skin));
+    // the face: a flatter, wide front on the round head, so both eyes sit on it facing us; the chin small
+    p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.4], Mat::Skin));
     // ears peeking out at the sides
     for sx in [-1.0f32, 1.0] {
         p.push(ell([sx * 4.4, head[1] + 0.2, head[2] - 0.4], [0.8, 0.9, 1.2], Mat::Skin));
@@ -334,6 +365,6 @@ pub fn smith() -> Figure {
             Part { shape, mat: q.mat }
         })
         .collect();
-    let eyes = vec![[-1.6, new_head[2] - 1.2], [1.6, new_head[2] - 1.2]];
-    Figure { parts: p, eyes, head: new_head }
+    let face = anime_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]]);
+    Figure { parts: p, face, head: new_head }
 }

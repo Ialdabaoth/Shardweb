@@ -161,7 +161,7 @@ fn main() {
         let s = half_height(&plants::plant(kind, 1.0, 7));
         save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, &mut out);
     }
-    person("smith", &people::smith().sheet(28, 28, 36), &[people::GEM], &mut out);
+    person("smith", &people::smith().sheet(28, 28, 36), &[people::GEM, people::SHINE], &mut out);
     // a cavern shard's rock, in chunks; and, with BIGCAVE=n (px across), a big one with several halls
     let mut rocks = vec![("cave", cave::Cave::new(42))];
     if let Some(n) = std::env::var("BIGCAVE").ok().and_then(|v| v.parse::<usize>().ok()) {
