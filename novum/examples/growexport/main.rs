@@ -52,6 +52,61 @@ fn save(name: &str, s: &Sheet, sway: f32, solid: Option<f32>, out: &mut Vec<Valu
     }
 }
 
+/// The insects (examples/novum/insects.rs): each a single slice a few px across, flown at a height by the game.
+/// `frames`: (pixels as (x, y, colour), w, h) per frame; `paints`: (name, emissive colours, the frames' colours
+/// swapped (from, to)).
+fn bug(id: &str, w: usize, h: usize, frames: &[Vec<(usize, usize, [u8; 3])>], paints: &[(&str, Vec<[u8; 3]>, Vec<([u8; 3], [u8; 3])>)], fps: u32, out: &mut Vec<Value>) {
+    let mut ps = Vec::new();
+    for (pi, (name, emissive, swap)) in paints.iter().enumerate() {
+        let mut files = Vec::new();
+        for (fi, px) in frames.iter().enumerate() {
+            let mut rgba = vec![0u8; w * h * 4];
+            for &(x, y, c) in px {
+                let c = swap.iter().find(|s| s.0 == c).map_or(c, |s| s.1);
+                rgba[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+            let file = format!("sheets/{id}-{pi}-f{fi}.png");
+            susuki::render::write_png(&Path::new(DIR).join(&file), &rgba, w as u32, h as u32).expect("write bug");
+            files.push(file);
+        }
+        ps.push(json!({"name": name, "emissive": emissive, "blink": [], "frames": files, "parts": []}));
+    }
+    out.push(json!({
+        "id": id, "name": id, "w": w, "h": h, "count": 1, "view": 16, "pos": [8, 12], "shadowSlice": 0, "lightScale": 1,
+        "maxSpacing": 1.5, "loop": 0, "fps": fps, "rate": 120, "bob": null, "parts": [], "paints": ps, "sway": 0.0,
+    }));
+}
+
+fn bugs(out: &mut Vec<Value>) {
+    const AMBER: [u8; 3] = [236, 174, 40];
+    const AMBER2: [u8; 3] = [255, 226, 120];
+    // bee: one px, glinting as its wings beat
+    bug("bug-bee", 1, 1, &[vec![(0, 0, AMBER)], vec![(0, 0, AMBER2)]], &[("Honeybee", vec![], vec![])], 20, out);
+    // butterfly: wings open (three px across) and shut (one), body dark between
+    const WING: [u8; 3] = [250, 250, 236];
+    const TIP: [u8; 3] = [210, 214, 220];
+    const BODY: [u8; 3] = [52, 44, 40];
+    let open = vec![(0, 0, WING), (2, 0, WING), (0, 1, TIP), (2, 1, TIP), (1, 0, BODY), (1, 1, BODY)];
+    let shut = vec![(1, 0, WING), (1, 1, TIP)];
+    bug("bug-butterfly", 3, 2, &[open.clone(), open, shut], &[
+        ("Cabbage white", vec![], vec![]),
+        ("Brimstone", vec![], vec![(WING, [246, 232, 96]), (TIP, [214, 200, 70])]),
+        ("Tortoiseshell", vec![], vec![(WING, [232, 120, 44]), (TIP, [70, 60, 90])]),
+        ("Common blue", vec![], vec![(WING, [120, 160, 250]), (TIP, [200, 214, 250])]),
+    ], 10, out);
+    // firefly: a dark speck, and the same speck lit (a lamp)
+    const DARK: [u8; 3] = [70, 60, 34];
+    const GLOW: [u8; 3] = [214, 255, 118];
+    bug("bug-firefly", 1, 1, &[vec![(0, 0, DARK)]], &[("Dark", vec![], vec![]), ("Lit", vec![GLOW], vec![(DARK, GLOW)])], 1, out);
+    // dragonfly: a long body along x, pale wings across it
+    const BLUE: [u8; 3] = [60, 150, 210];
+    const TAIL: [u8; 3] = [40, 110, 170];
+    const GAUZE: [u8; 3] = [206, 232, 250];
+    let fly = vec![(0, 1, BLUE), (1, 1, BLUE), (2, 1, TAIL), (3, 1, TAIL), (1, 0, GAUZE), (1, 2, GAUZE)];
+    let fly2 = vec![(0, 1, BLUE), (1, 1, BLUE), (2, 1, TAIL), (3, 1, TAIL), (0, 0, GAUZE), (0, 2, GAUZE)];
+    bug("bug-dragonfly", 4, 3, &[fly, fly2], &[("Blue hawker", vec![], vec![]), ("Emerald", vec![], vec![(BLUE, [70, 190, 110]), (TAIL, [44, 140, 90])])], 24, out);
+}
+
 /// The same sheet at half the height: slice z of the new one is the upper of slices 2z and 2z + 1 where it has a
 /// pixel, else the lower, so nothing thin is lost.
 fn half_height(s: &Sheet) -> Sheet {
@@ -153,7 +208,8 @@ fn main() {
     let path = Path::new(DIR).join("objects.json");
     let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("objects.json")).expect("parse");
     let objects = m["objects"].as_array_mut().expect("objects");
-    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("shard-") });
+    bugs(&mut out);
+    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("shard-") && !id.starts_with("bug-") });
     let ids: Vec<String> = out.iter().map(|o| o["id"].as_str().unwrap().to_string()).collect();
     objects.extend(out);
     std::fs::write(&path, serde_json::to_string(&m).expect("json")).expect("write objects.json");

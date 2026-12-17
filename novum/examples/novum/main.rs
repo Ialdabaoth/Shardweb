@@ -345,7 +345,7 @@ fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
         ([100.0, 106.0], true),
         ([cave::SKYLIGHT[0] - 2.0, cave::SKYLIGHT[1] + 4.0], true),
     ];
-    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new() };
+    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new(), sight_key: None };
     let mut walk = walk;
     walk.pos = walk.path[0].0;
     walk.place(&mut scene, 0.0);
@@ -520,6 +520,7 @@ struct CaveWalk {
     /// Every cell of the cave ever in sight (cave::Cave::sight), and how many were in sight at each waypoint.
     memory: Vec<bool>,
     in_sight: Vec<(usize, usize)>,
+    sight_key: Option<(i32, i32, i32)>,
 }
 
 const CAVE_SPEED: f32 = 40.0;
@@ -556,11 +557,18 @@ impl CaveWalk {
         scene.cut = None;
         // inside means under the rock: in a skylight's shaft or out on open ground the whole world is drawn, but
         // what was seen is still remembered
-        let inside = under && (self.rock.covered(self.pos) || self.memory.iter().any(|&m| m) && !self.rock.covered(self.pos) && self.near_cover());
-        scene.sight = inside.then(|| {
+        let inside = std::env::var("NO_SIGHT").is_err() && under && (self.rock.covered(self.pos) || self.memory.iter().any(|&m| m) && !self.rock.covered(self.pos) && self.near_cover());
+        // worked out again only when the walker steps into another cell (or the camera turns): what is in sight
+        // does not flutter as they move within one
+        let key = (self.pos[0].round() as i32, self.pos[1].round() as i32, (cam_angle * 16.0).round() as i32);
+        if !inside {
+            scene.sight = None;
+            self.sight_key = None;
+        } else if self.sight_key != Some(key) || scene.sight.is_none() {
+            self.sight_key = Some(key);
             let toward = [cam_angle.sin(), cam_angle.cos()];
-            self.rock.sight(self.pos, toward, SIGHT_REACH, app::SIGHT_KNEE as u8, &mut self.memory)
-        });
+            scene.sight = Some(self.rock.sight(self.pos, toward, SIGHT_REACH, app::SIGHT_KNEE as u8, &mut self.memory));
+        }
         if let (Some(s), Ok(path), true) = (&scene.sight, std::env::var("SIGHT_DUMP"), self.leg == 4) {
             let px: Vec<u8> = s.cells.iter().flat_map(|c| match c[1] { 1 => [c[0], 200, 60, 255], 2 => [40, 40, 120, 255], _ => [0, 0, 0, 255] }).collect();
             let _ = susuki::render::write_png(std::path::Path::new(&path), &px, s.cols, s.rows);

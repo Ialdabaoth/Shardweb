@@ -889,7 +889,9 @@ fn emit_object(def: &ObjectDef, o: &Object, t: f32, cam_angle: f32, opts: &Optio
         let (z, up) = if stretched { ((layer as f32 / (opts.spacing * scale)) as i32, layer as f32) } else { (layer, layer as f32 * opts.spacing) };
         let lift = round(up) + raise;
         let depth = (lift + 1.0 + z as f32 / 256.0) / DEPTH_RANGE;
-        let height = if stretched { (layer + 1) as i16 + alt as i16 } else { (z + 1 + alt_slices) as i16 };
+        // the height the light pass, the sun's view and sight see is always in slices of the world (a layer of a
+        // stretched stack is a px of lift, so it is turned back into slices), whatever the tilt
+        let height = if stretched { (round(layer as f32 / opts.spacing.max(0.25)) as i32 + 1 + alt_slices) as i16 } else { (z + 1 + alt_slices) as i16 };
         if z < def.count as i32 {
             let sl = body.slices[z as usize];
             if sl.w > 0 {

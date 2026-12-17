@@ -160,6 +160,24 @@ impl Cave {
                 }
             }
         }
+        // The crystal's edge is ragged px by px; as a wall that is a row of one-px pillars and slots, read as dark
+        // vertical streaks. A few passes of a majority vote (and a wider one) round it off into a wall with bays.
+        for r in [1i32, 2, 2, 1] {
+            let before = hall.clone();
+            let need = ((2 * r + 1) * (2 * r + 1) / 2 + 1) as usize;
+            for y in r as usize..n - r as usize {
+                for x in r as usize..n - r as usize {
+                    let mut k = 0;
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            k += before[(y as i32 + dy) as usize * n + (x as i32 + dx) as usize] as usize;
+                        }
+                    }
+                    hall[y * n + x] = k >= need && (before[y * n + x] || deep(x, y, &top));
+                }
+            }
+        }
+        let cells = hall.iter().filter(|&&h| h).count();
         let mut hollow = vec![0f32; n * n];
         let mut sky = vec![false; n * n];
         for y in 0..n {
@@ -284,6 +302,42 @@ impl Cave {
                 cells[i] = [if faces { cap } else { knee }, 1];
             }
         }
+        // A wall ends in one line, not a comb: each wall cell's cap is the mean of the wall caps round it, so the
+        // cut slopes down from the far side's height to the near side's stub.
+        let raw = cells.clone();
+        for y in 0..n {
+            for x in 0..n {
+                let i = self.at(x, y);
+                if raw[i][1] != 1 || inside[i] {
+                    continue;
+                }
+                let (mut sum, mut count) = (0u32, 0u32);
+                for dy in -3..=3i32 {
+                    for dx in -3..=3i32 {
+                        let (a, b) = (x + dx, y + dy);
+                        if a >= 0 && b >= 0 && a < n && b < n {
+                            let j = self.at(a, b);
+                            if raw[j][1] == 1 && !inside[j] {
+                                sum += raw[j][0] as u32;
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+                // and steps down going back from the face, so no face is lower than the rock behind it (which would
+                // show the rock's dark core through the gap as a streak)
+                let mut d = WALL + 1;
+                for dy in -WALL..=WALL {
+                    for dx in -WALL..=WALL {
+                        let (a, b) = (x + dx, y + dy);
+                        if a >= 0 && b >= 0 && a < n && b < n && inside[self.at(a, b)] {
+                            d = d.min(dx.abs().max(dy.abs()));
+                        }
+                    }
+                }
+                cells[i][0] = ((sum / count.max(1)) as i32 - (d - 1) * 4).max(1) as u8;
+            }
+        }
         for i in 0..SIZE * SIZE {
             if cells[i][1] == 1 {
                 seen[i] = true;
@@ -323,17 +377,22 @@ impl Cave {
                         continue;
                     }
                     any = true;
-                    let open = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)].iter().any(|&(a, b, c)| !self.solid(x + a, y + b, z + c))
-                        || (z > 0 && !self.solid(x, y, z - 1));
+                    // open if any of the 26 round it is air: a voxel bared only across a corner (a slope, a ledge's lip) is
+                    // still seen by the tilted camera, and painted as the dark core it showed as dark streaks
+                    let open = (-1..=1).any(|c: i32| (-1..=1).any(|b: i32| (-1..=1).any(|a: i32| {
+                        (a, b, c) != (0, 0, 0) && (z + c >= 0) && !self.solid(x + a, y + b, z + c)
+                    })));
                     if !open {
                         s.set(z, lx, ly, CORE);
                         continue;
                     }
                     // the normal: away from the rock round about
                     let mut nrm = [0f32; 3];
+                    // wide across, short up and down: a wall is the same all the way up, so a normal that is noisy from one
+                    // column of px to the next lights the wall in thin vertical streaks
                     for dz in -2..=2i32 {
-                        for dy in -2..=2i32 {
-                            for dx in -2..=2i32 {
+                        for dy in -4..=4i32 {
+                            for dx in -4..=4i32 {
                                 if (dx, dy, dz) != (0, 0, 0) && self.solid(x + dx, y + dy, (z + dz).max(0)) {
                                     let w = 1.0 / ((dx * dx + dy * dy + dz * dz) as f32);
                                     nrm[0] -= dx as f32 * w;
@@ -351,7 +410,9 @@ impl Cave {
                         let (bx, by, bz) = ((x as f32 / 5.0).floor(), (y as f32 / 5.0).floor(), (z as f32 / 4.0).floor());
                         let a = hash(bx as i32 + by as i32 * 57, bz as i32, seed + 23) - 0.5;
                         let b = hash(bx as i32 * 31 + by as i32, bz as i32, seed + 29) - 0.5;
-                        n = [n[0] + a * 0.7, n[1] + a * 0.4, n[2] + b * 0.6];
+                        // mostly tipped up or down (strata), only a little sideways: sideways tips read as dark
+                        // vertical streaks down the wall, like gaps
+                        n = [n[0] + a * 0.22, n[1] + a * 0.14, n[2] + b * 0.6];
                         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                         n = [n[0] / l, n[1] / l, n[2] / l];
                     }

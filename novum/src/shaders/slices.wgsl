@@ -38,9 +38,11 @@ struct Globals {
 @group(0) @binding(3) var sight_tex: texture_2d<u32>;
 
 // What sight allows at a screen pixel of a slice raised `lift` px: (cap, state) of the cell of the world under it.
-fn sight_at(pos: vec2<f32>, lift: f32) -> vec2<u32> {
-  let t = vec2<f32>(pos.x - g.shake.x - g.view.x * 0.5, (pos.y - g.shake.y + lift - g.view.y * 0.5) / g.view.z);
-  let w = g.cam.xy + vec2<f32>(t.x * g.cam.z + t.y * g.cam.w, -t.x * g.cam.w + t.y * g.cam.z);
+// Measured from the object's own place and where it was snapped to on screen (`at`), so a pixel keeps its cell
+// however the camera glides.
+fn sight_at(pos: vec2<f32>, lift: f32, at: vec4<f32>) -> vec2<u32> {
+  let t = vec2<f32>(floor(pos.x) + 0.5 - at.z, (floor(pos.y) + 0.5 + lift - at.w) / g.view.z);
+  let w = at.xy + vec2<f32>(t.x * g.cam.z + t.y * g.cam.w, -t.x * g.cam.w + t.y * g.cam.z);
   let c = vec2<i32>(floor(w / g.sight.x));
   let size = vec2<i32>(textureDimensions(sight_tex));
   if (c.x < 0 || c.y < 0 || c.x >= size.x || c.y >= size.y) { return vec2<u32>(0u); }
@@ -114,6 +116,7 @@ struct Varying {
   @location(4) @interpolate(flat) trodden: f32,        // 0..1: how hard a pusher treads this slice down
   @location(5) @interpolate(flat) lift: f32,           // px the slice is raised
   @location(6) @interpolate(flat) hides: u32,          // one bit for each pusher this slice may stand in front of
+  @location(7) @interpolate(flat) at: vec4<f32>,       // the object's place in the world, and where it is on screen (snapped)
 }
 
 // How far an object standing at `at` leans, as a vector in the world: 0 upright, length 1 right over; in z how
@@ -227,6 +230,7 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
   out.trodden = trodden;
   out.lift = in.ltd.x;
   out.hides = hides;
+  out.at = vec4<f32>(in.anchor, anchor);
   return out;
 }
 
@@ -291,7 +295,7 @@ fn fs(in: Varying) -> Targets {
   var remembered = 0u;
   if (g.sight.y > 0.5) {
     let shadow = (flags & 256u) != 0u;
-    let v = sight_at(in.pos.xy, select(in.lift, 0.0, shadow));
+    let v = sight_at(in.pos.xy, select(in.lift, 0.0, shadow), in.at);
     if (v.y == 0u) { discard; }
     if (!shadow && v.x != 255u && f32(in.misc.z) > f32(v.x)) { discard; }
     if (v.y == 2u) { remembered = MEMORY; }

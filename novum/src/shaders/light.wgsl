@@ -71,8 +71,8 @@ fn in_ramp(a: u32, t: f32, painted: vec3<f32>) -> vec3<f32> {
 const LAMP: u32 = 4u;
 const SHADOW: u32 = 8u;
 const OBJECT: u32 = 16u;
-const TERRAIN: u32 = 32u;
-const MEMORY: u32 = 64u;   // a remembered place, not in sight now (slices.wgsl) // ground heightfield: solid all the way down
+const TERRAIN: u32 = 32u;  // ground heightfield: solid all the way down
+const MEMORY: u32 = 64u;   // a remembered place, not in sight now (slices.wgsl)
 // A shining effect pixel is a lamp of this light scale: its halo reaches 4 px times this.
 const GLOW_K: u32 = 2u;
 // In the 1/8-size masks: the largest lamp scale in reach in the low two bits, and this bit where shining effect
