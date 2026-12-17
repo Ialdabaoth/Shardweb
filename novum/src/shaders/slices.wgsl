@@ -139,7 +139,11 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
   // the object snaps to whole pixels; its slices and parts then keep their places relative to each other
   let anchor = floor(vec2<f32>(turned.x + g.view.x * 0.5, turned.y * squash + g.view.y * 0.5) + 0.5) + g.shake.xy;
   var c = anchor + vec2<f32>(in.part.x * in.rot.x - in.part.y * in.rot.y, (in.part.x * in.rot.y + in.part.y * in.rot.x) * squash);
-  if ((in.misc.w & 256) != 0) { c += vec2<f32>(in.ltd.x); } else { c.y -= in.ltd.x; }
+  // The sun's view (Renderer::draw fills g.ground2 for it): the ground seen from straight above, unturned by the
+  // tilt, with every slice slid along the sunbeams to where they meet the ground (ground2.xy px per slice). So all
+  // that one sunbeam passes through lands on one texel, and the depth kept there is the highest of it.
+  let sun = g.ground2.z > 0.5;
+  if ((in.misc.w & 256) != 0) { c += vec2<f32>(in.ltd.x); } else if (sun) { c += f32(in.misc.z) * g.ground2.xy; } else { c.y -= in.ltd.x; }
   // A scaled object's turns carry its scale: rot.xy is times the scale (it places the parts), rot.zw divided by it
   // (the fragment shader un-turns with it and so lands on slice pixels). The quad needs rot.zw times the scale.
   var quad = in.rot.zw;
@@ -161,7 +165,7 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
         trodden = l.w;
         gone = in.ltd.x * l.w > TREAD;
       }
-    } else if ((in.misc.w & 256) == 0) {
+    } else if ((in.misc.w & 256) == 0 && !sun) {
       // anything else that sways is pressed down a little: the slice sinks by up to half of what it can bend
       let sink = floor(l.z * bend * 0.5 + 0.5);
       c.y += sink;
@@ -174,7 +178,7 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
   // Which pushers' bodies this slice could cover: it must be raised (what lies on the ground covers nobody), not a
   // shadow, not grass that is trodden down anyway, and its quad must come near the body on screen.
   var hides = 0u;
-  if (in.ltd.x > 3.0 && (in.misc.w & 256) == 0 && in.ltd.w >= 0.0) {
+  if (in.ltd.x > 3.0 && (in.misc.w & 256) == 0 && in.ltd.w >= 0.0 && !sun) {
     let reach = length(max(abs(lo), abs(hi))) * length(quad) + BODY.y;
     let count = min(i32(g.wind2.z), 16);
     for (var i = 0; i < count; i++) {
@@ -194,6 +198,7 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
 
   var out: Varying;
   out.pos = vec4<f32>(s.x / g.view.x * 2.0 - 1.0, 1.0 - s.y / g.view.y * 2.0, in.ltd.z, 1.0);
+  if (sun) { out.pos.z = f32(in.misc.z) / SUN_RANGE; gone = gone || (in.misc.w & 256) != 0; }
   if (gone) { out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0); }   // outside the depth range: never drawn
   out.centre = vec4<f32>(c, in.rot.zw);
   out.rect = in.rect;
@@ -203,6 +208,20 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
   out.lift = in.ltd.x;
   out.hides = hides;
   return out;
+}
+
+// The sun's view keeps heights in slices divided by this as its depth.
+const SUN_RANGE: f32 = 8192.0;
+
+// The sun's view: only the shape of each slice, for the depth.
+@fragment
+fn fs_sun(in: Varying) {
+  let e = in.pos.xy - in.centre.xy;
+  let s = vec2<f32>(e.x * in.centre.z + e.y * in.centre.w, -e.x * in.centre.w + e.y * in.centre.z);
+  let local = vec2<i32>(floor(s)) - in.misc.xy;
+  if (local.x < 0 || local.y < 0 || local.x >= i32(in.rect.z) || local.y >= i32(in.rect.w)) { discard; }
+  let texel = textureLoad(atlas, vec2<i32>(in.rect.xy) + local, 0);
+  if (texel.a == 0.0) { discard; }
 }
 
 struct Targets {

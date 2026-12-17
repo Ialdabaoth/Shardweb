@@ -21,6 +21,13 @@ const LAMPS: wgpu::TextureFormat = wgpu::TextureFormat::R8Uint;
 
 /// Lifts are divided by this to make a depth, so nothing may be raised further than this many px.
 pub const DEPTH_RANGE: f32 = 1024.0;
+/// Room round the picture, in world px, that the sun's view also covers, so things just off screen still cast.
+const SUN_MARGIN: u32 = 192;
+
+/// The sun's view: as wide as the picture and as deep as its ground at the flattest tilt, plus the margin all round.
+fn sun_map_size(size: (u32, u32)) -> (u32, u32) {
+    (size.0 + 2 * SUN_MARGIN, size.1 * 2 + 2 * SUN_MARGIN)
+}
 pub const FLAG_SHADOW: i16 = 256;
 /// `Instance::misc[3]`: the object is drawn at a scale other than 1. Its `rot` then carries the scale: the first
 /// pair is cos, sin times the scale, the second pair cos, sin divided by it.
@@ -156,6 +163,8 @@ struct Targets {
     glow: wgpu::TextureView,
     picture: wgpu::Texture,
     picture_view: wgpu::TextureView,
+    /// The sun's view: for every sunbeam over the ground in and round the picture, the highest slice it passes.
+    sun: wgpu::TextureView,
     lamps_bind: wgpu::BindGroup,
     spread_bind: wgpu::BindGroup,
     light_bind: wgpu::BindGroup,
@@ -173,6 +182,10 @@ pub struct Renderer {
     capacity: usize,
     slices_bind: wgpu::BindGroup,
     slices: wgpu::RenderPipeline,
+    /// The same slices drawn from the sun (`slices.wgsl` with `Globals::ground2` set for it), depth only.
+    sun_globals: wgpu::Buffer,
+    sun_bind: wgpu::BindGroup,
+    sun: wgpu::RenderPipeline,
     /// Solid sprites then effects, each with room for `.1` instances.
     sprite_buffers: [(wgpu::Buffer, usize); 2],
     sprites_bind: wgpu::BindGroup,
@@ -295,7 +308,7 @@ impl Renderer {
         let slices_layout = bgl("slices", &[uniform_entry(), tex_entry(1, float), tex_entry(2, float)]);
         let lamps_layout = bgl("lamps", &[tex_entry(2, uint), tex_entry(5, float)]);
         let spread_layout = bgl("spread", &[tex_entry(3, uint)]);
-        let light_layout = bgl("light", &[uniform_entry(), tex_entry(1, float), tex_entry(2, uint), tex_entry(3, uint), tex_entry(4, float), tex_entry(5, float), tex_entry(6, float)]);
+        let light_layout = bgl("light", &[uniform_entry(), tex_entry(1, float), tex_entry(2, uint), tex_entry(3, uint), tex_entry(4, float), tex_entry(5, float), tex_entry(6, float), tex_entry(7, wgpu::TextureSampleType::Depth)]);
         let blit_layout = bgl(
             "blit",
             &[
@@ -346,6 +359,32 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[target(COLOUR), target(INFO)],
             }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sun = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sun"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &slices_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attributes,
+                })],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &slices_module, entry_point: Some("fs_sun"), compilation_options: Default::default(), targets: &[] }),
             multiview_mask: None,
             cache: None,
         });
@@ -452,6 +491,21 @@ impl Renderer {
             layout: &slices_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normals.create_view(&Default::default())) },
+            ],
+        });
+        let sun_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sun_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sun"),
+            layout: &slices_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: sun_globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normals.create_view(&Default::default())) },
             ],
@@ -564,6 +618,9 @@ impl Renderer {
             capacity,
             slices_bind,
             slices,
+            sun_globals,
+            sun_bind,
+            sun,
             sprite_buffers,
             sprites_bind,
             sprite_atlas,
@@ -683,6 +740,8 @@ impl Renderer {
         let spread = view(&make("spread", LAMPS, sw, sh, drawn));
         let fx = view(&make("fx", COLOUR, w, h, drawn));
         let glow = view(&make("glow", COLOUR, w, h, drawn));
+        let (mw, mh) = sun_map_size(size);
+        let sun = view(&make("sun", DEPTH, mw, mh, drawn));
         let uniform = wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() };
         let picture = make("picture", COLOUR, w, h, drawn | wgpu::TextureUsages::COPY_SRC);
         let picture_view = view(&picture);
@@ -692,10 +751,10 @@ impl Renderer {
         let bind = |layout: &wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries });
         let lamps_bind = bind(&layouts[0], &[tex(2, &info), tex(5, &glow)]);
         let spread_bind = bind(&layouts[1], &[tex(3, &lamps)]);
-        let light_bind = bind(&layouts[2], &[uniform, tex(1, &colour), tex(2, &info), tex(3, &spread), tex(4, &fx), tex(5, &glow), tex(6, ramps)]);
+        let light_bind = bind(&layouts[2], &[uniform, tex(1, &colour), tex(2, &info), tex(3, &spread), tex(4, &fx), tex(5, &glow), tex(6, ramps), tex(7, &sun)]);
         let blit = |s: &wgpu::Sampler| bind(&layouts[3], &[tex(0, &picture_view), wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(s) }]);
         let blit_bind = [blit(&samplers[0]), blit(&samplers[1])];
-        Targets { size, colour, info, depth, lamps, spread, fx, glow, picture, picture_view, lamps_bind, spread_bind, light_bind, blit_bind }
+        Targets { size, colour, info, depth, lamps, spread, fx, glow, picture, picture_view, sun, lamps_bind, spread_bind, light_bind, blit_bind }
     }
 
     /// Size of the low-res picture.
@@ -812,8 +871,49 @@ impl Renderer {
             self.queue.write_buffer(buffer, 0, bytemuck::cast_slice(list));
         }
 
+        // The sun's view: the ground from straight above round the camera, a texel a world px, every slice slid
+        // along the sunbeams by its height (slices.wgsl). Cleared to nothing when there is no sun to cast.
+        let size = sun_map_size(self.targets.size);
+        let way = {
+            let flat = (globals.light[0] * globals.light[0] + globals.light[1] * globals.light[1]).sqrt();
+            if globals.light[3] > 0.5 && flat >= 0.05 && globals.view[3] > 0.0 {
+                let tan_up = (globals.view[3] / flat).max(0.17);
+                Some([-globals.light[0] / flat / tan_up, -globals.light[1] / flat / tan_up])
+            } else {
+                None
+            }
+        };
+        if let Some(way) = way {
+            let mut sun = globals;
+            sun.view = [size.0 as f32, size.1 as f32, 1.0, globals.view[3]];
+            sun.shake = [0.0; 4];
+            sun.wind2[2] = 0.0;
+            sun.wind2[3] = 0.0;
+            sun.ground2 = [way[0], way[1], 1.0, 0.0];
+            self.queue.write_buffer(&self.sun_globals, 0, bytemuck::bytes_of(&sun));
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let t = &self.targets;
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sun"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.sun,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if way.is_some() && !instances.is_empty() {
+                pass.set_pipeline(&self.sun);
+                pass.set_bind_group(0, &self.sun_bind, &[]);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..4, 0..instances.len() as u32);
+            }
+        }
         {
             let clear = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

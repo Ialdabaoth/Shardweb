@@ -35,6 +35,7 @@ struct Globals {
 @group(0) @binding(4) var fx_tex: texture_2d<f32>;     // effects: colour times opacity, opacity
 @group(0) @binding(5) var glow_tex: texture_2d<f32>;   // effects that shine: their colour
 @group(0) @binding(6) var ramps_tex: texture_2d<f32>;  // colour ramps, 4 px a row, darkest first; row 0 unused
+@group(0) @binding(7) var sun_map: texture_depth_2d;    // the sun's view: highest slice on each sunbeam (see sun_mapped)
 
 // Lit by normals: a slice pixel whose sheet came with normals carries its normal on screen in info.b and its ramp and
 // light bias in info.a. It is drawn in the band of its ramp the light picks, the way the generator painted it, so
@@ -331,9 +332,33 @@ fn halo_fx(p: vec2<i32>) -> vec3<f32> {
 // height stands above the ray (and not so far above that it is something in front, nearer the camera) blocks it.
 // Everything with a height casts and takes shadow alike: trees on the ground, a trunk on its neighbour, hills on
 // valleys. What is off the picture casts none.
+// Sun shadows, two ways.
+// Objects: the sun's view (Renderer::draw, slices.wgsl fs_sun) keeps, for every sunbeam, the highest slice it passes
+// through. A pixel is in shadow when its own beam passes something higher than itself: that is between it and the sun.
+// Ground: what it hides from the camera is solid rock, so a march over the picture's heights toward the sun does.
 const SHADOW_REACH: f32 = 140.0;
-const SHADOW_MIN: f32 = 16.0;
+const SUN_RANGE: f32 = 8192.0;
+const SUN_BIAS: f32 = 2.5;
+fn sun_way() -> vec3<f32> {
+  // x, y: px across the ground a slice of height is slid along the sunbeams; z: 0 when there is no sun to cast
+  let flat = length(g.light.xy);
+  if (flat < 0.05 || g.view.w <= 0.0) { return vec3<f32>(0.0); }
+  return vec3<f32>(-(g.light.xy / flat) / max(g.view.w / flat, 0.17), 1.0);
+}
+fn sun_mapped(p: vec2<i32>, h: f32) -> bool {
+  let way = sun_way();
+  if (way.z == 0.0) { return false; }
+  let sq = g.view.z;
+  let sp = sqrt(max(1.0 - sq * sq, 0.0)) / sqrt(1.0 - 0.75 * 0.75);
+  let lift = max(h - 1.0, 0.0) * sp;
+  let ground = vec2<f32>(f32(p.x) + 0.5 - g.shake.x - g.view.x * 0.5, (f32(p.y) + 0.5 - g.shake.y + lift - g.view.y * 0.5) / sq);
+  let size = vec2<i32>(textureDimensions(sun_map));
+  let at = vec2<i32>(floor(ground + vec2<f32>(size / 2) + h * way.xy));
+  if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) { return false; }
+  return textureLoad(sun_map, at, 0) * SUN_RANGE > h + SUN_BIAS;
+}
 fn sun_shadow(p: vec2<i32>, h: f32) -> bool {
+  if (sun_mapped(p, h)) { return true; }
   let flat = length(g.light.xy);
   if (flat < 0.05) { return false; }
   let u = g.light.xy / flat;
@@ -347,13 +372,8 @@ fn sun_shadow(p: vec2<i32>, h: f32) -> bool {
     let q = vec2<i32>(floor(vec2<f32>(p) + 0.5 + step_dir * t));
     let ray = h + t * tan_up;
     let hit = info_at(q);
-    let tall = f32(hit.r);
-    let above = tall - ray;
-    // the height buffer only knows each pixel's top surface. Ground is solid below it, but a crown is a shell:
-    // light passes under it, so a crown pixel blocks only a band below its top and trunks cast their own shadow
-    let deep = select(max(8.0, tall * 0.4), 48.0, (hit.g & TERRAIN) != 0u);
-    // herbs and grass do not throw shadows worth the speckle: only what stands a person's knee high or more
-    if (tall >= SHADOW_MIN && above > 1.5 && above < deep) { return true; }
+    let above = f32(hit.r) - ray;
+    if ((hit.g & TERRAIN) != 0u && above > 1.5 && above < 48.0) { return true; }
     t += 1.0 + t * 0.08;
   }
   return false;
