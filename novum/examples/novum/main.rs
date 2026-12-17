@@ -345,10 +345,10 @@ fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
         ([100.0, 106.0], true),
         ([cave::SKYLIGHT[0] - 2.0, cave::SKYLIGHT[1] + 4.0], true),
     ];
-    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new() };
+    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new() };
     let mut walk = walk;
     walk.pos = walk.path[0].0;
-    walk.place(&mut scene);
+    walk.place(&mut scene, 0.0);
     scene.focus = walk.pos;
     Ok(Setup { play: Some(Box::new(walk)), scale: 3.0, tilt, ..Setup::new(scene) })
 }
@@ -517,17 +517,30 @@ struct CaveWalk {
     pause: f32,
     /// (what, the walker's height in slices, cut on) at each waypoint reached
     seen: Vec<(usize, f32, bool)>,
+    /// Every cell of the cave ever in sight (cave::Cave::sight), and how many were in sight at each waypoint.
+    memory: Vec<bool>,
+    in_sight: Vec<(usize, usize)>,
 }
 
 const CAVE_SPEED: f32 = 40.0;
 /// Slices above the walker's feet the cutaway leaves standing: the walls round them, not the roof.
+#[allow(dead_code)]
 const CUT_ABOVE: f32 = 22.0;
+/// How far the hollow one stands in is followed, in px.
+const SIGHT_REACH: f32 = 90.0;
 
 impl CaveWalk {
+    /// Under the skylight's shaft, still inside the hall: rock is close all round.
+    fn near_cover(&self) -> bool {
+        (0..8).all(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            self.rock.covered([self.pos[0] + a.cos() * 14.0, self.pos[1] + a.sin() * 14.0])
+        })
+    }
     fn under(&self) -> bool {
         self.path[self.leg].1
     }
-    fn place(&mut self, scene: &mut Scene) {
+    fn place(&mut self, scene: &mut Scene, cam_angle: f32) {
         let under = self.under();
         let h = self.rock.ground(self.pos, under);
         let o = &mut scene.objects[self.walker];
@@ -539,7 +552,20 @@ impl CaveWalk {
             scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 12.0, strength: 0.0 });
         }
         scene.lights[0].pos = self.pos;
-        scene.cut = under.then(|| susuki::scene::Cut { pos: self.pos, height: (h + CUT_ABOVE) * self.spacing });
+        // under rock only the hollow one stands in is drawn (the light still sees all of it)
+        scene.cut = None;
+        // inside means under the rock: in a skylight's shaft or out on open ground the whole world is drawn, but
+        // what was seen is still remembered
+        let inside = under && (self.rock.covered(self.pos) || self.memory.iter().any(|&m| m) && !self.rock.covered(self.pos) && self.near_cover());
+        scene.sight = inside.then(|| {
+            let toward = [cam_angle.sin(), cam_angle.cos()];
+            self.rock.sight(self.pos, toward, SIGHT_REACH, app::SIGHT_KNEE as u8, &mut self.memory)
+        });
+        if let (Some(s), Ok(path), true) = (&scene.sight, std::env::var("SIGHT_DUMP"), self.leg == 4) {
+            let px: Vec<u8> = s.cells.iter().flat_map(|c| match c[1] { 1 => [c[0], 200, 60, 255], 2 => [40, 40, 120, 255], _ => [0, 0, 0, 255] }).collect();
+            let _ = susuki::render::write_png(std::path::Path::new(&path), &px, s.cols, s.rows);
+            println!("sight dumped; camera angle {cam_angle}");
+        }
     }
 }
 
@@ -547,7 +573,7 @@ impl Play for CaveWalk {
     fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
         self.auto(scene, assets, cam_angle, dt);
     }
-    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, cam_angle: f32, dt: f32) {
         if self.leg + 1 >= self.path.len() {
             self.pause += dt;
         } else {
@@ -565,7 +591,12 @@ impl Play for CaveWalk {
                 scene.objects[self.walker].turn = susuki::scene::facing(d);
             }
         }
-        self.place(scene);
+        self.place(scene, cam_angle);
+        if let (Some(s), Some(last)) = (&scene.sight, self.seen.last()) {
+            if !self.in_sight.iter().any(|v| v.0 == last.0) {
+                self.in_sight.push((last.0, s.cells.iter().filter(|c| c[1] == 1).count()));
+            }
+        }
     }
     fn done(&self) -> bool {
         self.pause > 1.5
@@ -577,6 +608,7 @@ impl Play for CaveWalk {
             ("starts on the roof's meadow (height > 40)", start > 40.0),
             ("ramp foot is the ground (0)", at(2).is_some_and(|s| s.1 == 0.0)),
             ("in the tunnel the roof is cut away", at(4).is_some_and(|s| s.2)),
+            ("in the hall only part of the cave is in sight", self.in_sight.iter().any(|v| v.0 >= 5 && v.1 > 200 && v.1 < cave::SIZE * cave::SIZE / 3)),
             ("under the skylight, on the hall floor with the cut on", at(6).is_some_and(|s| s.1 == 0.0 && s.2)),
         ];
         let mut ok = true;
@@ -584,7 +616,7 @@ impl Play for CaveWalk {
             println!("{} {what}", if pass { "PASS" } else { "FAIL" });
             ok &= pass;
         }
-        println!("roof top at start {start:.0} slices; hall {} cells", self.rock.hall_cells);
+        println!("roof top at start {start:.0} slices; hall {} cells; cells in sight at waypoints {:?}", self.rock.hall_cells, self.in_sight);
         ok || cut
     }
     fn focus(&self) -> [f32; 2] {

@@ -394,6 +394,9 @@ pub fn keep_in(center: [f32; 2], view: [f32; 2], angle: f32, squash: f32, world:
 }
 
 /// Everything the shaders are told about a frame.
+/// How high, in slices, a wall between the player and the camera is left standing (see `Scene::sight`).
+pub const SIGHT_KNEE: f32 = 8.0;
+
 pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline: bool) -> Globals {
     let sun = sun_on_screen(scene.day, cam.angle);
     let mut blink = [[0f32; 4]; 128];
@@ -451,6 +454,7 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
         wind2: [wind.gust_len, wind.gust_speed, scene.pushers.len().min(MAX_PUSHERS) as f32, scene.cut.map_or(0.0, |c| c.height.max(1.0))],
         pushers,
         blink,
+        sight: scene.sight.as_ref().map_or([1.0, 0.0, 0.0, 0.0], |s| [s.cell.max(0.01), 1.0, SIGHT_KNEE, 0.0]),
     }
 }
 
@@ -598,6 +602,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
             play.ui(&mut ui, &UiInput { dt: 1.0 / 60.0, ..UiInput::default() });
             renderer.set_ui(&ui.quads);
         }
+        if let Some(sight) = &scene.sight { renderer.set_sight(sight); }
         renderer.draw(&globals(assets, &scene, &cam, args.lit, true), &instances, &solid, &effects, None);
         let t_sent = Instant::now();
         renderer.wait();
@@ -763,6 +768,7 @@ fn compare(args: &Args, assets: &Assets) -> Result<(), String> {
             let scene = Scene::single(index, pos, r.turn.to_radians(), r.t);
             let cam = Camera { center: [0.0, 0.0], angle: 0.0, view: [v as f32, v as f32], squash: SQUASH, shake: [0.0, 0.0] };
             scene.emit(assets, &cam, &opts, &mut instances);
+            if let Some(sight) = &scene.sight { renderer.set_sight(sight); }
             renderer.draw(&globals(assets, &scene, &cam, true, true), &instances, &[], &[], None);
             let got = renderer.read_picture();
             render::write_png(&PathBuf::from(format!("out/{}-{n}.png", def.id)), &got, v, v)?;
@@ -1054,6 +1060,7 @@ impl Demo {
             _ => return,
         };
         let view = texture.texture.create_view(&Default::default());
+        if let Some(sight) = &self.scene.sight { self.renderer.set_sight(sight); }
         self.renderer.draw(&globals(assets, &self.scene, &cam, self.lit, self.outline), &self.instances, &self.solid, &self.effects, Some((&view, self.scale < 1.0)));
         self.renderer.queue.present(texture);
         self.frame += 1;

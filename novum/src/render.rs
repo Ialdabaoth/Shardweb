@@ -127,6 +127,9 @@ pub struct Globals {
     pub water: [f32; 4],
     /// Rain 0..1, fog 0..1, the dither pattern's size (0: noise), steps of brightness in a light.
     pub weather: [f32; 4],
+    /// Sight (`Scene::sight`): cell size in world px, 1 when on, knee: the height in slices a wall left as a stub
+    /// is drawn to, unused.
+    pub sight: [f32; 4],
 }
 
 /// The passes `Renderer::pass_times` reports, in order.
@@ -186,6 +189,9 @@ pub struct Renderer {
     sun_globals: wgpu::Buffer,
     sun_bind: wgpu::BindGroup,
     sun: wgpu::RenderPipeline,
+    /// The plan of what can be seen (`Scene::sight`), `SIGHT_MAX` cells a side, filled from the corner.
+    sight: wgpu::Texture,
+    sight_view: wgpu::TextureView,
     /// Solid sprites then effects, each with room for `.1` instances.
     sprite_buffers: [(wgpu::Buffer, usize); 2],
     sprites_bind: wgpu::BindGroup,
@@ -305,10 +311,10 @@ impl Renderer {
         let float = wgpu::TextureSampleType::Float { filterable: false };
         let uint = wgpu::TextureSampleType::Uint;
         let bgl = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries });
-        let slices_layout = bgl("slices", &[uniform_entry(), tex_entry(1, float), tex_entry(2, float)]);
+        let slices_layout = bgl("slices", &[uniform_entry(), tex_entry(1, float), tex_entry(2, float), tex_entry(3, uint)]);
         let lamps_layout = bgl("lamps", &[tex_entry(2, uint), tex_entry(5, float)]);
         let spread_layout = bgl("spread", &[tex_entry(3, uint)]);
-        let light_layout = bgl("light", &[uniform_entry(), tex_entry(1, float), tex_entry(2, uint), tex_entry(3, uint), tex_entry(4, float), tex_entry(5, float), tex_entry(6, float), tex_entry(7, wgpu::TextureSampleType::Depth)]);
+        let light_layout = bgl("light", &[uniform_entry(), tex_entry(1, float), tex_entry(2, uint), tex_entry(3, uint), tex_entry(4, float), tex_entry(5, float), tex_entry(6, float), tex_entry(7, wgpu::TextureSampleType::Depth), tex_entry(8, uint)]);
         let blit_layout = bgl(
             "blit",
             &[
@@ -480,6 +486,18 @@ impl Renderer {
         }
         let ramps = plain_texture("ramps", 4, assets.ramps.len() as u32 + 1, &ramp_px).create_view(&Default::default());
         let no_normals = plain_texture("no normals", 1, 1, &[0, 0, 0, 0]);
+        let sight = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sight"),
+            size: wgpu::Extent3d { width: crate::scene::SIGHT_MAX, height: crate::scene::SIGHT_MAX, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let sight_view = sight.create_view(&Default::default());
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -493,6 +511,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normals.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sight_view) },
             ],
         });
         let sun_globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -508,6 +527,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: sun_globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normals.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sight_view) },
             ],
         });
         let sprite_atlas = device.create_texture_with_data(
@@ -533,6 +553,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sprite_atlas.create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&no_normals.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sight_view) },
             ],
         });
         let sprite_buffers = [(Self::sprite_buffer(&device, 1 << 10), 1 << 10), (Self::sprite_buffer(&device, 1 << 12), 1 << 12)];
@@ -609,7 +630,7 @@ impl Renderer {
             (pipeline, bind, Self::ui_buffer(&device, 1024), 1024, 0)
         };
         let layouts = [lamps_layout, spread_layout, light_layout, blit_layout];
-        let targets = Self::targets(&device, &layouts, &globals, &samplers, &ramps, size);
+        let targets = Self::targets(&device, &layouts, &globals, &samplers, &ramps, &sight_view, size);
         Ok(Renderer {
             device,
             queue,
@@ -621,6 +642,8 @@ impl Renderer {
             sun_globals,
             sun_bind,
             sun,
+            sight,
+            sight_view,
             sprite_buffers,
             sprites_bind,
             sprite_atlas,
@@ -714,7 +737,7 @@ impl Renderer {
 
     fn targets(
         device: &wgpu::Device, layouts: &[wgpu::BindGroupLayout; 4], globals: &wgpu::Buffer, samplers: &[wgpu::Sampler; 2], ramps: &wgpu::TextureView,
-        size: (u32, u32),
+        sight: &wgpu::TextureView, size: (u32, u32),
     ) -> Targets {
         let make = |label: &str, format, w: u32, h: u32, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -751,7 +774,7 @@ impl Renderer {
         let bind = |layout: &wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries });
         let lamps_bind = bind(&layouts[0], &[tex(2, &info), tex(5, &glow)]);
         let spread_bind = bind(&layouts[1], &[tex(3, &lamps)]);
-        let light_bind = bind(&layouts[2], &[uniform, tex(1, &colour), tex(2, &info), tex(3, &spread), tex(4, &fx), tex(5, &glow), tex(6, ramps), tex(7, &sun)]);
+        let light_bind = bind(&layouts[2], &[uniform, tex(1, &colour), tex(2, &info), tex(3, &spread), tex(4, &fx), tex(5, &glow), tex(6, ramps), tex(7, &sun), tex(8, sight)]);
         let blit = |s: &wgpu::Sampler| bind(&layouts[3], &[tex(0, &picture_view), wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(s) }]);
         let blit_bind = [blit(&samplers[0]), blit(&samplers[1])];
         Targets { size, colour, info, depth, lamps, spread, fx, glow, picture, picture_view, sun, lamps_bind, spread_bind, light_bind, blit_bind }
@@ -835,10 +858,30 @@ impl Renderer {
         self.terrain = Some((pipeline, bind));
     }
 
+    /// The plan of what can be seen this frame (see `Scene::sight`); `Globals::sight` says whether it is used.
+    pub fn set_sight(&mut self, s: &crate::scene::Sight) {
+        let (w, h) = (s.cols.min(crate::scene::SIGHT_MAX), s.rows.min(crate::scene::SIGHT_MAX));
+        if w == 0 || h == 0 || s.cells.len() < (s.cols * s.rows) as usize {
+            return;
+        }
+        let mut rows = Vec::with_capacity((w * h * 2) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                rows.extend_from_slice(&s.cells[(y * s.cols + x) as usize]);
+            }
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.sight, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &rows,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 2), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+    }
+
     pub fn resize(&mut self, size: (u32, u32)) {
         let size = (size.0.clamp(1, self.max_size), size.1.clamp(1, self.max_size));
         if size != self.targets.size {
-            self.targets = Self::targets(&self.device, &self.layouts, &self.globals, &self.samplers, &self.ramps, size);
+            self.targets = Self::targets(&self.device, &self.layouts, &self.globals, &self.samplers, &self.ramps, &self.sight_view, size);
         }
     }
 

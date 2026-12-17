@@ -15,6 +15,13 @@ pub const SLICES: usize = 64;
 const TOP: f32 = 54.0;
 const HALL_CEIL: f32 = 44.0;
 const TUNNEL_CEIL: f32 = 38.0;
+/// How far out of a cavern's mouth the open ground is still in sight from inside, in px.
+const MOUTH: u8 = 10;
+/// Seen from inside, rock round the hollow is drawn this many px deep, and walls facing the camera no higher than
+/// FAR_CAP slices (about a person and a half), so the hollow itself stays in view.
+const WALL: i32 = 4;
+const FAR_CAP: u8 = 30;
+const OPEN_CAP: u8 = 46;
 pub const SKYLIGHT: [f32; 2] = [112.0, 98.0];
 const SKY_R: f32 = 8.5;
 /// The tunnel runs east from the cliff along this y, this many px either side.
@@ -196,6 +203,106 @@ impl Cave {
         }
         let i = self.at(x, y);
         if under || self.sky[i] || self.hollow[i] >= self.top[i] { 0.0 } else { self.top[i].floor() }
+    }
+
+    /// What can be seen from `at` (standing in the hollow), as `Scene::sight`: the air one could walk or look
+    /// into from there without passing rock, out to `reach` px, flooded cell by cell; the rock round it stands to
+    /// the ceiling where its face looks at the camera (`toward`: the way to the camera across the world, length 1)
+    /// and as a stub of `knee` slices where it stands between. `seen` remembers every cell ever in sight.
+    pub fn sight(&self, at: [f32; 2], toward: [f32; 2], reach: f32, knee: u8, seen: &mut Vec<bool>) -> susuki::scene::Sight {
+        let n = SIZE as i32;
+        if seen.len() != SIZE * SIZE {
+            *seen = vec![false; SIZE * SIZE];
+        }
+        let air = |i: usize| self.top[i] <= 0.0 || self.sky[i] || self.hollow[i] > 0.0;
+        // open to the sky: no roof to leave out, but the rock at its rim is cut as low as the hall's ceiling, or the
+        // rim's high slices, a px out where the stack meets the cell under it, stand up as thin posts
+        let ceiling = |i: usize| if self.top[i] <= 0.0 || self.sky[i] || self.hollow[i] >= self.top[i] { OPEN_CAP } else { self.hollow[i].ceil().min(254.0) as u8 };
+        let mut inside = vec![false; SIZE * SIZE];
+        let (sx, sy) = (at[0].round() as i32, at[1].round() as i32);
+        let mut queue = std::collections::VecDeque::new();
+        if sx >= 0 && sy >= 0 && sx < n && sy < n && air(self.at(sx, sy)) {
+            inside[self.at(sx, sy)] = true;
+            queue.push_back((sx, sy));
+        }
+        // the cavern: hollow under rock (and the skylight's shaft); out of its mouths a few px of open ground
+        let cavern = |i: usize| self.sky[i] || (self.hollow[i] > 0.0 && self.top[i] > self.hollow[i]);
+        let mut out_of = vec![0u8; SIZE * SIZE];
+        while let Some((x, y)) = queue.pop_front() {
+            let from = self.at(x, y);
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (a, b) = (x + dx, y + dy);
+                if a < 0 || b < 0 || a >= n || b >= n {
+                    continue;
+                }
+                let (fx, fy) = ((a - sx) as f32, (b - sy) as f32);
+                let j = self.at(a, b);
+                if inside[j] || !air(j) || fx * fx + fy * fy > reach * reach {
+                    continue;
+                }
+                if !cavern(j) {
+                    out_of[j] = if cavern(from) { 1 } else { out_of[from] + 1 };
+                    if out_of[j] > MOUTH {
+                        continue;
+                    }
+                }
+                inside[j] = true;
+                queue.push_back((a, b));
+            }
+        }
+        let mut cells = vec![[0u8, 0u8]; SIZE * SIZE];
+        for y in 0..n {
+            for x in 0..n {
+                let i = self.at(x, y);
+                if inside[i] {
+                    cells[i] = [ceiling(i), 1];
+                    continue;
+                }
+                // rock next to the air in sight: a wall
+                let mut cap: Option<u8> = None;
+                // the way the wall's face looks: toward the air in sight round it. A band WALL px thick is drawn,
+                // so the cut shows the rock's section, not a shell one px thin
+                let mut face = [0f32; 2];
+                let w = WALL + 2;
+                for dy in -w..=w {
+                    for dx in -w..=w {
+                        let (a, b) = (x + dx, y + dy);
+                        if a >= 0 && b >= 0 && a < n && b < n && inside[self.at(a, b)] {
+                            let d2 = (dx * dx + dy * dy) as f32;
+                            face[0] += dx as f32 / d2;
+                            face[1] += dy as f32 / d2;
+                            if dx.abs() <= WALL && dy.abs() <= WALL {
+                                cap = Some(cap.unwrap_or(0).max(ceiling(self.at(a, b)).min(FAR_CAP)));
+                            }
+                        }
+                    }
+                }
+                let Some(cap) = cap else { continue };
+                // a face turned toward the camera, or side on, stands; one turned away is seen from behind: a stub
+                let len = (face[0] * face[0] + face[1] * face[1]).sqrt().max(1e-3);
+                let faces = (face[0] * toward[0] + face[1] * toward[1]) / len > -0.35;
+                cells[i] = [if faces { cap } else { knee }, 1];
+            }
+        }
+        for i in 0..SIZE * SIZE {
+            if cells[i][1] == 1 {
+                seen[i] = true;
+            } else if seen[i] {
+                // remembered: the plan of the place, floors and walls cut low
+                cells[i] = [if air(i) { 0 } else { knee }, 2];
+            }
+        }
+        susuki::scene::Sight { cols: SIZE as u32, rows: SIZE as u32, cell: 1.0, cells }
+    }
+
+    /// Under the rock here (in the hollow, not the open shaft of a skylight or a trench open to the sky).
+    pub fn covered(&self, p: [f32; 2]) -> bool {
+        let (x, y) = (p[0].round() as i32, p[1].round() as i32);
+        if x < 0 || y < 0 || x >= SIZE as i32 || y >= SIZE as i32 {
+            return false;
+        }
+        let i = self.at(x, y);
+        self.hollow[i] > 0.0 && self.top[i] > self.hollow[i] && !self.sky[i]
     }
 
     /// Something solid above this place at height z: the light of the sky does not reach it.

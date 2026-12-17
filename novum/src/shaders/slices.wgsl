@@ -22,11 +22,30 @@ struct Globals {
   wind2: vec4<f32>,    // gust length in px, gust speed in px a second, number of pushers, cutaway height in px (0: none)
   pushers: array<vec4<f32>, 16>,   // x, y in the world, radius, strength
   blink: array<vec4<f32>, 128>,   // two per lamp: (off colour 0..255, on share), (period, phase, 0, 0)
+  grade_mul: vec4<f32>,
+  grade_add: vec4<f32>,
+  lights: array<vec4<f32>, 16>,
+  light_col: array<vec4<f32>, 16>,
+  water: vec4<f32>,
+  weather: vec4<f32>,
+  sight: vec4<f32>,    // Scene::sight: cell size in world px, 1 when on, knee height of stub walls in slices
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 // Normals, laid out like the atlas (assets.rs): octahedral normal in r, g; ramp in b; light bias in a (0: no normal).
 @group(0) @binding(2) var normals: texture_2d<f32>;
+// Scene::sight: per cell of the world the highest slice drawn there (255: any) and 0 hidden / 1 in sight / 2 remembered.
+@group(0) @binding(3) var sight_tex: texture_2d<u32>;
+
+// What sight allows at a screen pixel of a slice raised `lift` px: (cap, state) of the cell of the world under it.
+fn sight_at(pos: vec2<f32>, lift: f32) -> vec2<u32> {
+  let t = vec2<f32>(pos.x - g.shake.x - g.view.x * 0.5, (pos.y - g.shake.y + lift - g.view.y * 0.5) / g.view.z);
+  let w = g.cam.xy + vec2<f32>(t.x * g.cam.z + t.y * g.cam.w, -t.x * g.cam.w + t.y * g.cam.z);
+  let c = vec2<i32>(floor(w / g.sight.x));
+  let size = vec2<i32>(textureDimensions(sight_tex));
+  if (c.x < 0 || c.y < 0 || c.x >= size.x || c.y >= size.y) { return vec2<u32>(0u); }
+  return textureLoad(sight_tex, c, 0).rg;
+}
 
 fn oct_decode(e: vec2<f32>) -> vec3<f32> {
   var n = vec3<f32>(e, 1.0 - abs(e.x) - abs(e.y));
@@ -56,6 +75,7 @@ fn turned_normal(at: vec2<i32>, turn: vec2<f32>) -> vec2<u32> {
 const LAMP: u32 = 4u;      // glows: stays full bright and casts a halo
 const SHADOW: u32 = 8u;    // ground shadow, not part of an object
 const OBJECT: u32 = 16u;   // an object pixel (bits 0-1 hold the object's light scale)
+const MEMORY: u32 = 64u;   // drawn from memory (Scene::sight): the light pass greys it
 
 // Trodden grass: right under a pusher only the slices up to TREAD px above the ground are left (twice as many
 // where it presses half as hard, and so on), and they lose TREAD_SHADE of their brightness.
@@ -268,6 +288,14 @@ fn fs(in: Varying) -> Targets {
 
   var out: Targets;
   let flags = u32(in.misc.w);
+  var remembered = 0u;
+  if (g.sight.y > 0.5) {
+    let shadow = (flags & 256u) != 0u;
+    let v = sight_at(in.pos.xy, select(in.lift, 0.0, shadow));
+    if (v.y == 0u) { discard; }
+    if (!shadow && v.x != 255u && f32(in.misc.z) > f32(v.x)) { discard; }
+    if (v.y == 2u) { remembered = MEMORY; }
+  }
   if ((flags & 256u) != 0u) {
     out.colour = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     out.info = vec4<u32>(0u, SHADOW, 0u, 0u);
@@ -290,6 +318,6 @@ fn fs(in: Varying) -> Targets {
   let flash = ((flags >> 9u) & 63u) * 255u / 63u;
   var nrm = vec2<u32>(0u);
   if (lamp == 0u) { nrm = turned_normal(vec2<i32>(in.rect.xy) + local, in.centre.zw); }
-  out.info = vec4<u32>(u32(in.misc.z), OBJECT | (lamp * LAMP) | ((flags >> 6u) & 3u) | (flash << 8u), nrm.x, nrm.y);
+  out.info = vec4<u32>(u32(in.misc.z), OBJECT | remembered | (lamp * LAMP) | ((flags >> 6u) & 3u) | (flash << 8u), nrm.x, nrm.y);
   return out;
 }

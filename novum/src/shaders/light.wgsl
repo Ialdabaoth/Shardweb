@@ -27,6 +27,7 @@ struct Globals {
   light_col: array<vec4<f32>, 16>,   // colour 0..1
   water: vec4<f32>,       // a stream: the y it runs along, its swing, the length of a swing, half its width (0: none)
   weather: vec4<f32>,     // rain 0..1, fog 0..1, dither pattern 0 noise / 2 coarse / 4 fine, steps in a light
+  sight: vec4<f32>,       // Scene::sight: cell size in world px, 1 when on, knee height of stub walls in slices
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var colour_tex: texture_2d<f32>;
@@ -35,7 +36,8 @@ struct Globals {
 @group(0) @binding(4) var fx_tex: texture_2d<f32>;     // effects: colour times opacity, opacity
 @group(0) @binding(5) var glow_tex: texture_2d<f32>;   // effects that shine: their colour
 @group(0) @binding(6) var ramps_tex: texture_2d<f32>;  // colour ramps, 4 px a row, darkest first; row 0 unused
-@group(0) @binding(7) var sun_map: texture_depth_2d;    // the sun's view: highest slice on each sunbeam (see sun_mapped)
+@group(0) @binding(7) var sun_map: texture_depth_2d;
+@group(0) @binding(8) var sight_tex: texture_2d<u32>;   // Scene::sight: cap, state (0 hidden, 1 in sight, 2 remembered)    // the sun's view: highest slice on each sunbeam (see sun_mapped)
 
 // Lit by normals: a slice pixel whose sheet came with normals carries its normal on screen in info.b and its ramp and
 // light bias in info.a. It is drawn in the band of its ramp the light picks, the way the generator painted it, so
@@ -69,7 +71,8 @@ fn in_ramp(a: u32, t: f32, painted: vec3<f32>) -> vec3<f32> {
 const LAMP: u32 = 4u;
 const SHADOW: u32 = 8u;
 const OBJECT: u32 = 16u;
-const TERRAIN: u32 = 32u; // ground heightfield: solid all the way down
+const TERRAIN: u32 = 32u;
+const MEMORY: u32 = 64u;   // a remembered place, not in sight now (slices.wgsl) // ground heightfield: solid all the way down
 // A shining effect pixel is a lamp of this light scale: its halo reaches 4 px times this.
 const GLOW_K: u32 = 2u;
 // In the 1/8-size masks: the largest lamp scale in reach in the low two bits, and this bit where shining effect
@@ -526,6 +529,27 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
   // hit flash: an object or sprite pixel goes toward white, whatever the lighting and the dusk made of it
   let flash = me.g >> 8u;
   if (object && flash != 0u) { out = mix(out, vec3<f32>(255.0), f32(flash) / 255.0); }
+  // Sight: of a cavern only the hollow one stands in is drawn (slices.wgsl leaves the rest out); the bare ground
+  // round it is dark, and places one has been but cannot see now are drawn as a memory: their own colours, dim and
+  // grey, untouched by the light of now.
+  if (g.sight.y > 0.5) {
+    var mem = (me.g & MEMORY) != 0u;
+    var base = colour;
+    if (!object) {
+      let w = world_at(pos.xy);
+      let size = vec2<i32>(textureDimensions(sight_tex));
+      let c = vec2<i32>(floor(w / g.sight.x));
+      var v = vec2<u32>(0u);
+      if (c.x >= 0 && c.y >= 0 && c.x < size.x && c.y < size.y) { v = textureLoad(sight_tex, c, 0).rg; }
+      if (v.y == 0u) { out = vec3<f32>(0.0); }
+      mem = v.y == 2u;
+      base = ground;
+    }
+    if (mem) {
+      let grey = dot(base, vec3<f32>(0.3, 0.59, 0.11));
+      out = floor(mix(vec3<f32>(grey), base, 0.3) * 0.38 + vec3<f32>(4.0, 6.0, 14.0));
+    }
+  }
   out = shade(pos.xy, out, me);
   // effects go over everything: fx.a of the scene is hidden, fx.rgb is added
   if (fx) {

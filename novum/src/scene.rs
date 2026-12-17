@@ -139,6 +139,19 @@ pub struct Terrain {
     pub cover: Vec<[u8; 4]>,
 }
 
+/// A plan of the world in cells (`cell` world px square, `cols` x `rows`, at most `SIGHT_MAX` a side), each
+/// `[cap, state]`: state 0 hidden, 1 in sight, 2 remembered (drawn dim and flat); cap the highest slice drawn there
+/// (255: no limit). A slice drawn over a cell is cut off above that cell's cap, so a wall can stand to the
+/// ceiling on the far side and as a stub on the near side, and no roof hangs over the floor one stands on.
+#[derive(Clone, Debug)]
+pub struct Sight {
+    pub cols: u32,
+    pub rows: u32,
+    pub cell: f32,
+    pub cells: Vec<[u8; 2]>,
+}
+pub const SIGHT_MAX: u32 = 1024;
+
 /// See `Scene::cut`.
 #[derive(Clone, Copy, Debug)]
 pub struct Cut {
@@ -378,6 +391,10 @@ pub struct Scene {
     /// A cutaway: within `radius` px of `pos` on the ground, nothing higher than `height` px is drawn, so whoever walks
     /// under a roof (a cave, a house) is seen inside. `None`: nothing is cut.
     pub cut: Option<Cut>,
+    /// What can be seen from where the player stands (a cavern: only the hollow they are in). `None`: everything.
+    /// Only what is drawn is limited: the sun's view and the lamps still see the whole world, so light comes in
+    /// through a skylight and a hidden chamber still throws its shadow.
+    pub sight: Option<Sight>,
     /// Ground with height under everything (see `Terrain`); the renderer is given it once, as the scene is made.
     pub terrain: Option<Terrain>,
     /// The sway test only: the object that `update` makes the one pusher follow.
@@ -519,6 +536,7 @@ impl Scene {
             wind: Wind::default(),
             pushers: Vec::new(),
             cut: None,
+            sight: None,
             terrain: None,
             pusher_object: None,
             sprites: Vec::new(),
