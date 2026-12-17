@@ -36,6 +36,9 @@ struct Habit {
     swarms: bool,
 }
 
+/// Seconds for a bug's alarm to die away to a third.
+const STIR_FADE: f32 = 1.6;
+
 const HABITS: [Habit; 4] = [
     Habit { id: "bug-bee", paints: 1, speed: 64.0, alt: (4.0, 11.0), fear: 30.0, push: 900.0, spring: 5.0, damp: 3.4, swarms: true },
     Habit { id: "bug-butterfly", paints: 4, speed: 14.0, alt: (8.0, 22.0), fear: 26.0, push: 700.0, spring: 2.2, damp: 2.0, swarms: false },
@@ -56,6 +59,10 @@ pub struct Bug {
     pace: f32,
     off: [f32; 3],
     vel: [f32; 3],
+    /// Its own clock along the path: it runs at up to twice the pace while the bug is disturbed (`stir` 0..1,
+    /// which dies away over a couple of seconds), so a startled bug hurries on, as a real one does.
+    clock: f32,
+    stir: f32,
     /// Last place (x, y, slices up), for heading and for the others to see.
     pub at: [f32; 3],
 }
@@ -119,7 +126,7 @@ impl Insects {
                 });
                 bugs.push(Bug {
                     kind, obj: objects.len() - 1, home, seed, leg: (home, home, 0.0, 0.0, 0.0), legs: 0, blink: hash(seed, 6) * 6.283,
-                    pace: 6.283 / (2.0 + 0.5 * hash(seed, 7)), off: [0.0; 3], vel: [0.0; 3], at: [home[0], home[1], 0.0],
+                    pace: 6.283 / (2.0 + 0.5 * hash(seed, 7)), off: [0.0; 3], vel: [0.0; 3], clock: 0.0, stir: 0.0, at: [home[0], home[1], 0.0],
                 });
             }
         }
@@ -146,7 +153,7 @@ impl Insects {
 
     /// Where a bug's path has it now: place, slices up.
     fn path(&mut self, i: usize) -> ([f32; 2], f32) {
-        let t = self.t;
+        let t = self.bugs[i].clock;
         let b = &self.bugs[i];
         let h = &HABITS[b.kind as usize];
         let s = b.seed as f32;
@@ -233,6 +240,11 @@ impl Insects {
         // hunting dragonflies frighten the small ones as a walker does
         let hunters: Vec<[f32; 2]> = self.bugs.iter().filter(|b| b.kind == Kind::Dragonfly).map(|b| [b.at[0], b.at[1]]).collect();
         for i in 0..n {
+            {
+                let b = &mut self.bugs[i];
+                b.stir *= (-dt / STIR_FADE).exp();
+                b.clock += dt * (1.0 + b.stir);
+            }
             let (p, up) = self.path(i);
             let spacing = self.spacing;
             let b = &mut self.bugs[i];
@@ -248,6 +260,7 @@ impl Insects {
                     continue;
                 }
                 let near = 1.0 - r / h.fear;
+                b.stir = b.stir.max((near * 2.5).min(1.0));
                 if h.swarms && walker && dist(m, b.home) < 40.0 {
                     // bees round an intruder near their flowers: into a buzzing ring at head height
                     let a = self.t * 4.0 + b.seed as f32;
@@ -277,7 +290,7 @@ impl Insects {
             o.pos = [at[0], at[1]];
             o.alt = (ground(at[0], at[1]) + at[2]) * spacing;
             if b.kind == Kind::Firefly {
-                b.blink = (b.blink + (b.pace + pull[i]) * dt) % std::f32::consts::TAU;
+                b.blink = (b.blink + (b.pace * (1.0 + b.stir) + pull[i]) * dt) % std::f32::consts::TAU;
                 // a short flash at the top of each turn, and only by night: by day they sit in the grass, unseen
                 o.paint = (night && b.blink.sin() > 0.86) as usize;
                 if !night {
