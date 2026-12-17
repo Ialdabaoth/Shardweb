@@ -1,0 +1,606 @@
+//! nOvum, a first slice on the Susuki engine: a town square with a guild dojo, a portal, a shard to reclaim and a
+//! boss to redeem. Started from the field (examples/field); its fight is unchanged in `game.rs`.
+//!
+//!   cargo run --release --example novum                               play it (opens a window)
+//!   cargo run --release --example novum -- --bench                    a stand-in player walks it, PASS/FAIL lines
+//!   cargo run --release --example novum -- --bench --scene fight-test the field's scripted fight, unchanged
+//!
+//! `field.rs` plants the meadow (the shrine yard is the square), `quest.rs` is the walkthrough, `game.rs` the fight.
+
+mod arena;
+#[allow(dead_code)]
+mod cave;
+#[allow(dead_code)]
+mod land;
+#[allow(dead_code)]
+mod ecology;
+#[allow(dead_code)]
+mod grow;
+mod field;
+mod game;
+mod hud;
+mod quest;
+mod settings;
+mod sounds;
+
+use game::{Game, Input, Script, State, What};
+use quest::{Guide, Quest, Step};
+use hud::{Hud, Screen, Standing};
+use settings::Settings;
+use susuki::app::{self, Args, Ask, Keys, Play, Setup};
+use susuki::ui::{Ui, UiInput};
+use susuki::assets::Assets;
+use susuki::scene::Scene;
+use susuki::sound::Sound;
+
+/// The level the field plays unless told otherwise.
+
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+const HELP: &str = "\
+novum [options]
+
+  (no mode)         open a window: WASD or arrows run, the left mouse button (or J) strikes, the right one (or F)
+                    guards, Q whirls, E looses a gale, R or Space dashes, Esc pauses
+  --scene NAME      square (default): the walkthrough. With --bench a stand-in player plays it and prints PASS or
+                    FAIL lines; the exit code is 1 if any check fails.
+                    fight-test: the field's scripted fight, with PASS/FAIL checks
+";
+
+/// Who plays when nobody is at the keys: the fight test's script, which checks what happens, or the field's
+/// stand-in player, which only plays.
+enum Pilot {
+    Test(Script),
+    Guide(Guide),
+}
+
+/// The game as the engine's window and benchmark run it.
+struct Fight {
+    game: Game,
+    pilot: Pilot,
+    /// The walkthrough; the fight test has none.
+    quest: Option<Quest>,
+    hud: Hud,
+    sounds: sounds::Sounds,
+    /// Bandits when the fight began, and seconds since the last of them fell.
+    foes_at_start: usize,
+    quiet: f32,
+    /// `Game::ticks` up to which the HUD has seen what happened.
+    seen: u64,
+}
+
+impl Fight {
+    fn new(game: Game, pilot: Pilot, quest: Option<Quest>, screen: Screen, settings: Settings) -> Fight {
+        let foes_at_start = game.actors.iter().filter(|a| a.team != 0).count();
+        Fight { game, pilot, quest, hud: Hud::new(screen, settings), sounds: sounds::Sounds::new(), foes_at_start, quiet: 0.0, seen: 0 }
+    }
+
+    fn foes(&self) -> usize {
+        self.game.actors.iter().filter(|a| a.alive() && a.team != 0).count()
+    }
+
+    /// The walkthrough is over, and for how long.
+    fn won_for(&self) -> Option<f32> {
+        match &self.quest {
+            Some(q) => (q.step == Step::Home).then_some(q.step_time),
+            None => (self.foes_at_start > 0 && self.foes() == 0).then_some(self.quiet),
+        }
+    }
+}
+
+/// The screen the field opens on: the one `--ui` names; otherwise the title the first time a person plays, and
+/// straight into the fight after that and whenever a script plays.
+fn first_screen(args: &Args) -> Screen {
+    static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let again = PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed);
+    match args.ui.as_deref() {
+        Some("title") => Screen::Title,
+        Some("pause") => Screen::Paused,
+        Some("options") => Screen::Options,
+        Some("controls") => Screen::Controls,
+        Some("won") => Screen::Won,
+        Some("lost") => Screen::Lost,
+        _ if again || args.bench || args.script => Screen::Playing,
+        _ => Screen::Title,
+    }
+}
+
+/// A person's own settings; a script or a benchmark always has the same ones, and writes none.
+fn settings(args: &Args) -> Settings {
+    if args.bench || args.script || args.hidden { Settings::default() } else { Settings::load() }
+}
+
+impl Play for Fight {
+    fn update(&mut self, scene: &mut Scene, _assets: &Assets, keys: &Keys, cam_angle: f32, dt: f32) {
+        // on the title the field is alive but nobody moves; once the fight is over the keys do nothing
+        if self.hud.base() == Screen::Title {
+            return;
+        }
+        let input = if self.hud.screen == Screen::Playing { Input { mv: keys.mv, slash: keys.primary, dash: keys.secondary, skills: keys.skills } } else { Input::default() };
+        self.game.update(scene, &input, cam_angle, dt);
+        if let Some(q) = &mut self.quest {
+            q.after(&mut self.game, scene, dt);
+        }
+        if !self.hud.settings.shake {
+            (scene.shake.amount, scene.shake.offset) = (0.0, [0.0, 0.0]);
+        }
+        self.quiet = if self.foes() == 0 { self.quiet + dt } else { 0.0 };
+    }
+
+    fn ui(&mut self, ui: &mut Ui, input: &UiInput) -> Ask {
+        let player = self.game.actors.get(self.game.player);
+        let over_for = match player {
+            Some(p) if !p.alive() => Some((false, p.state_time)),
+            _ => self.won_for().map(|t| (true, t)),
+        };
+        let me = self.game.player;
+        let (near, crowd) = self.game.company();
+        // in the walkthrough the marks top right are the shard's foes, and only while there
+        let (foes, foes_at_start) = match &self.quest {
+            Some(q) if q.in_shard() => q.foes(&self.game),
+            Some(_) => (0, 0),
+            None => (self.foes(), self.foes_at_start),
+        };
+        let mut now = Standing {
+            health: player.map_or(0.0, |p| (p.health / p.kind.health).clamp(0.0, 1.0)),
+            foes,
+            foes_at_start,
+            goal: self.quest.as_ref().map_or("", |q| q.goal()),
+            said: self.quest.as_ref().and_then(|q| q.said),
+            flash: self.quest.as_ref().map_or(9.0, |q| q.flash),
+            spirit: self.game.spirit,
+            ready: self.game.ready(),
+            running: player.is_some_and(|p| p.state == State::Run),
+            threat: self.game.threat().map(|a| a.pos),
+            near,
+            crowd,
+            hurt: self.game.actors.iter().filter(|a| a.team != 0 && a.alive() && a.health < a.kind.health).map(|a| (a.pos, a.health / a.kind.health)).collect(),
+            over_for,
+            ..Standing::default()
+        };
+        // a whirl's cuts are told as swings and hits too, but they are not the strike
+        let striking = player.is_some_and(|p| p.state == State::Slash);
+        for e in self.game.events.iter().filter(|e| e.tick > self.seen) {
+            match e.what {
+                What::Swing { by } if by == me && striking => now.used[0] = true,
+                What::Dash { by } if by == me => now.used[1] = true,
+                What::Guard { by } if by == me => now.used[2] = true,
+                What::Whirl { by } if by == me => now.used[3] = true,
+                What::Gale { by } if by == me => now.used[4] = true,
+                What::Parry { by, .. } if by == me => now.turned = true,
+                What::Hit { by, .. } if by == me && striking => now.landed = true,
+                What::Refused { by } if by == me => now.refused = true,
+                _ => {}
+            }
+        }
+        self.seen = self.game.ticks;
+        self.hud.draw(ui, input, &now)
+    }
+
+    fn has_sound(&self) -> bool {
+        true
+    }
+
+    fn sound(&mut self, scene: &Scene, sound: &mut Sound, cam_angle: f32) {
+        self.sounds.frame(&self.game, scene, sound, cam_angle, &mut self.hud);
+    }
+
+    fn fixed_camera(&self) -> bool {
+        true
+    }
+
+    fn has_menu(&self) -> bool {
+        true
+    }
+
+    fn paused(&self) -> bool {
+        self.hud.base() == Screen::Paused
+    }
+
+    fn auto(&mut self, scene: &mut Scene, assets: &Assets, cam_angle: f32, dt: f32) {
+        match &mut self.pilot {
+            Pilot::Test(script) => script.frame(&mut self.game, scene, assets, cam_angle, dt),
+            Pilot::Guide(guide) => {
+                let q = self.quest.as_mut().expect("the guide walks the quest");
+                guide.frame(&mut self.game, q, scene, cam_angle, dt);
+                q.after(&mut self.game, scene, dt);
+            }
+        }
+    }
+
+    fn done(&self) -> bool {
+        match &self.pilot {
+            Pilot::Test(script) => script.done(),
+            Pilot::Guide(guide) => guide.done(),
+        }
+    }
+
+    fn report(&self, cut: bool) -> bool {
+        match &self.pilot {
+            Pilot::Test(script) => script.report(cut),
+            Pilot::Guide(_) => quest::report(self.quest.as_ref().expect("the guide walks the quest"), &self.game, cut),
+        }
+    }
+
+    fn focus(&self) -> [f32; 2] {
+        self.game.focus()
+    }
+
+    /// The window's title says how the fight stands too.
+    fn status(&self) -> String {
+        let health = self.game.actors.get(self.game.player).map_or(0.0, |p| p.health);
+        let foes = self.game.actors.iter().filter(|a| a.alive() && a.team != 0).count();
+        let goal = self.quest.as_ref().map_or("", |q| q.goal());
+        format!("nOvum: health {health:.0}, {foes} foes left. {goal}")
+    }
+
+    fn stats(&self) -> String {
+        let g = &self.game;
+        format!("{} actors, {} solid shapes, {} ticks stepped and {} skipped by hit-stop", g.actors.len(), g.world.colliders.len(), g.ticks, g.frozen)
+    }
+}
+
+fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
+    match args.scene.as_deref().unwrap_or("square") {
+        "square" => {
+            // the field's meadow, planted by rule; the walkthrough brings its own cast
+            let (mut scene, mut stage) = field::build(assets, 7)?;
+            stage.bandits.clear();
+            let (mut game, _) = Game::field(assets, &mut scene, stage)?;
+            let quest = Quest::new(&mut game, assets, &mut scene)?;
+            scene.focus = game.actors[game.player].pos;
+            let play: Box<dyn Play> = Box::new(Fight::new(game, Pilot::Guide(Guide::new()), Some(quest), first_screen(args), settings(args)));
+            Ok(Setup { play: Some(play), keep_in: true, scale: 3.0, tilt: 30.0, ..Setup::new(scene) })
+        }
+        "fight-test" => {
+            let (mut scene, arena) = arena::build(assets, 7)?;
+            let (game, dummy) = Game::fight_test(assets, &mut scene, &arena)?;
+            let play: Box<dyn Play> = Box::new(Fight::new(game, Pilot::Test(Script::new(&arena, dummy)), None, Screen::Playing, settings(args)));
+            Ok(Setup { play: Some(play), ..Setup::new(scene) })
+        }
+        "lightlab" => lightlab(assets),
+        "cave" => cave_walk(assets, args),
+        "shard" => shard_view(assets, args),
+        "timelapse" => timelapse(assets, args),
+        other => Err(format!("unknown scene {other}: there are square, fight-test and lightlab")),
+    }
+}
+
+/// The grown trees and plants (examples/growexport) in rows, each lit by its normals and beside it in the next row
+/// its flat twin lit the old way, round a campfire: try `--day 0.9` (night), `--day 0.35` and `--day 0.65`.
+fn lightlab(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    // each species twice side by side: lit by its normals (left), flat twin lit the old way (right)
+    let trees = ["forest-tree", "willow", "umbrella-pine"];
+    let plants = ["sunflower", "corn", "tomato", "pumpkin", "fern", "lupine"];
+    let mut objects = Vec::new();
+    let mut put = |id: String, pos: [f32; 2]| -> Result<(), String> {
+        let def = assets.def(&id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { def, paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(())
+    };
+    for (i, t) in trees.iter().enumerate() {
+        put(format!("grown-{t}"), [36.0 + i as f32 * 120.0, 96.0])?;
+        put(format!("grown-{t}-flat"), [92.0 + i as f32 * 120.0, 96.0])?;
+    }
+    for (i, p) in plants.iter().enumerate() {
+        put(format!("grown-{p}"), [20.0 + i as f32 * 60.0, 200.0])?;
+        put(format!("grown-{p}-flat"), [44.0 + i as f32 * 60.0, 200.0])?;
+    }
+    let world = [360.0, 270.0];
+    let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
+    scene.lights.push(Light { pos: [180.0, 140.0], radius: 160.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.65));
+    // DAY_SECS: let the sun move (for filming the shadows round)
+    scene.day_secs = std::env::var("DAY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    scene.focus = [180.0, 140.0];
+    Ok(Setup { scale: 3.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// The cavern proof: a cavern shard's rock (cave.rs) as terrain. A walker with a lamp starts on the roof's meadow,
+/// goes down the ramp cut in the flank, round to the tunnel in the west cliff, in, and on to the hall under the
+/// skylight. While under rock, everything above the walker's head is cut away round them.
+fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let rock = cave::Cave::new(42);
+    let tilt = args.tilt.unwrap_or(40.0);
+    let spacing = app::tilted(tilt).1;
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], paint: usize| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { def, paint, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(objects.len() - 1)
+    };
+    let n = cave::SIZE / cave::CHUNK;
+    for cy in 0..n {
+        for cx in 0..n {
+            let id = format!("cave-{cx}-{cy}");
+            if assets.def(&id).is_some() {
+                put(&id, [(cx * cave::CHUNK + cave::CHUNK / 2) as f32, (cy * cave::CHUNK + cave::CHUNK / 2) as f32], 0)?;
+            }
+        }
+    }
+    // glowing caps on the hall floor
+    let caps = [[92.0, 96.0], [124.0, 114.0], [98.0, 122.0], [120.0, 86.0]];
+    for (i, c) in caps.iter().enumerate() {
+        put("shroom", *c, 1 + i % 2)?;
+    }
+    let walker = put("swordsman-run", [0.0, 0.0], 0)?;
+    let world = [cave::SIZE as f32, cave::SIZE as f32];
+    let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.77);
+    // 0: the walker's lamp; 1: the skylight's daylight; then the caps
+    scene.lights.push(Light { pos: [0.0, 0.0], radius: 64.0, colour: [1.0, 0.72, 0.42], strength: 1.0 });
+    scene.lights.push(Light { pos: cave::SKYLIGHT, radius: 44.0, colour: [0.8, 0.9, 1.0], strength: 1.0 });
+    for c in caps {
+        scene.lights.push(Light { pos: c, radius: 34.0, colour: [0.45, 0.85, 1.0], strength: 0.9 });
+    }
+    // the way: roof meadow, ramp head, ramp foot, round to the cliff, into the tunnel, the hall, under the skylight
+    let (ry, ty) = (cave::RAMP_Y, cave::TUNNEL_Y);
+    let path = vec![
+        ([122.0, 62.0], false),
+        ([cave::RAMP_X1 + 4.0, ry], false),
+        ([cave::RAMP_X0 - 3.0, ry], false),
+        ([3.0, ty], false),
+        ([18.0, ty], true),
+        ([100.0, 106.0], true),
+        ([cave::SKYLIGHT[0] - 2.0, cave::SKYLIGHT[1] + 4.0], true),
+    ];
+    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new() };
+    let mut walk = walk;
+    walk.pos = walk.path[0].0;
+    walk.place(&mut scene);
+    scene.focus = walk.pos;
+    Ok(Setup { play: Some(Box::new(walk)), scale: 3.0, tilt, ..Setup::new(scene) })
+}
+
+/// A real shard from genesis (examples/genesis --export 7, then growexport): its ground in chunks, its trees and
+/// plants where the cover says, a few people for scale. No game: the camera stands at the middle (move it with
+/// --look X,Y; --size for the whole island).
+fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
+    use susuki::scene::{Motion, Object};
+    let l = land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?;
+    let tilt = args.tilt.unwrap_or(40.0);
+    let spacing = app::tilted(tilt).1;
+    let world = l.world();
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], alt: f32, turn: f32, scale: f32| -> Result<(), String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { def, paint: 0, pos, turn, alt, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
+        Ok(())
+    };
+    let (cols, rows) = ((world[0] as usize).div_ceil(land::CHUNK), (world[1] as usize).div_ceil(land::CHUNK));
+    for cy in 0..rows {
+        for cx in 0..cols {
+            let id = format!("shard-{cx}-{cy}");
+            if assets.def(&id).is_some() {
+                let c = land::CHUNK as f32;
+                put(&id, [cx as f32 * c + c * 0.5, cy as f32 * c + c * 0.5], 0.0, 0.0, 1.0)?;
+            }
+        }
+    }
+    let years = std::env::var("ECO_YEARS").ok().and_then(|y| y.parse().ok()).unwrap_or(80);
+    let eco = ecology::grow(&l, years);
+    let mut kinds = std::collections::BTreeMap::new();
+    for (i, t) in eco.trees.iter().enumerate().filter(|(_, t)| t.height > 0.15) {
+        let mut o_scale = 0.35 + 0.65 * t.height;
+        o_scale = (o_scale * 8.0).round() / 8.0;
+        let id = ecology::TREES[t.kind].id;
+        *kinds.entry(id).or_insert(0) += 1;
+        put(id, t.pos, l.stand(t.pos[0], t.pos[1]) * spacing, (i as f32 * 2.399) % 6.283, o_scale)?;
+    }
+    for (i, (id, p)) in eco.herbs.iter().enumerate() {
+        put(id, *p, l.stand(p[0], p[1]) * spacing, (i as f32 * 2.399) % 6.283, 1.0)?;
+    }
+    println!("ecology {years} years: {} trees ({} took, {} died): {kinds:?}; {} small plants, {} grass tufts", eco.trees.len(), eco.born, eco.died, eco.herbs.len(), eco.sward.len());
+    // people for scale, round the middle
+    let mid = [world[0] * 0.5, world[1] * 0.5];
+    for k in 0..5 {
+        let p = [mid[0] - 60.0 + k as f32 * 30.0, mid[1] + (k % 2) as f32 * 20.0];
+        if l.top(p[0], p[1]) > 0.0 {
+            put("swordsman-idle", p, l.stand(p[0], p[1]) * spacing, 0.0, 1.0)?;
+        }
+    }
+    if let Some(def) = assets.def("tuft") {
+        for (paint, p, turn, scale) in &eco.sward {
+            objects.push(Object { def, paint: *paint, pos: *p, turn: *turn, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: *scale });
+        }
+    }
+    println!("shard {}: {:.0} x {:.0} px, balance {:?}", l.seed, world[0], world[1], l.balance);
+    let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
+    scene.terrain = Some(l.terrain(&assets.ramps, Some(&eco.floor_light)));
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.42));
+    scene.focus = mid;
+    Ok(Setup { scale: 2.0, tilt, ..Setup::new(scene) })
+}
+
+/// The shard's forest growing year by year (ecology.rs), for filming: `--bench --scene timelapse --video FILE`. The
+/// ground is exported open (ECO_YEARS=0 growexport) since its cover cannot change while the engine runs. TL_YEARS
+/// years at TL_FRAMES frames a year; the camera turns slowly round the middle.
+fn timelapse(assets: &Assets, args: &Args) -> Result<Setup, String> {
+    use susuki::scene::{Motion, Object};
+    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
+    let tilt = args.tilt.unwrap_or(40.0);
+    let spacing = app::tilted(tilt).1;
+    let world = land.world();
+    let mut objects = Vec::new();
+    let (cols, rows) = ((world[0] as usize).div_ceil(land::CHUNK), (world[1] as usize).div_ceil(land::CHUNK));
+    for cy in 0..rows {
+        for cx in 0..cols {
+            if let Some(def) = assets.def(&format!("shard-{cx}-{cy}")) {
+                let c = land::CHUNK as f32;
+                objects.push(Object { def, paint: 0, pos: [cx as f32 * c + c * 0.5, cy as f32 * c + c * 0.5], turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+            }
+        }
+    }
+    let ground = objects.len();
+    let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
+    scene.terrain = Some(land.terrain(&assets.ramps, None));
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.6));
+    scene.focus = [world[0] * 0.5, world[1] * 0.5];
+    let env = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let mut tl = Timelapse { forest: ecology::Forest::new(land), land, ground, spacing, frame: 0, per_year: env("TL_FRAMES", 5), years: env("TL_YEARS", 500), turn: std::env::var("TL_TURN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.012), centre: scene.focus };
+    tl.plant(&mut scene, assets);
+    Ok(Setup { play: Some(Box::new(tl)), scale: 1.0, tilt, ..Setup::new(scene) })
+}
+
+struct Timelapse {
+    forest: ecology::Forest<'static>,
+    land: &'static land::Land,
+    ground: usize,
+    spacing: f32,
+    frame: u32,
+    per_year: u32,
+    years: u32,
+    /// Radians a second the camera turns.
+    turn: f32,
+    centre: [f32; 2],
+}
+
+impl Timelapse {
+    /// The scene's plants as the forest stands now: trees by height, then the herbs.
+    fn plant(&self, scene: &mut Scene, assets: &Assets) {
+        use susuki::scene::{Motion, Object};
+        scene.objects.truncate(self.ground);
+        let l = self.land;
+        for t in self.forest.trees.iter().filter(|t| t.height > 0.1) {
+            let Some(def) = assets.def(ecology::TREES[t.kind].id) else { continue };
+            let scale = ((0.35 + 0.65 * t.height) * 8.0).round() / 8.0;
+            scene.objects.push(Object { def, paint: 0, pos: t.pos, turn: (t.id as f32 * 2.399) % 6.283, alt: l.stand(t.pos[0], t.pos[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
+        }
+        if let Some(def) = assets.def("tuft") {
+            for (paint, p, turn, scale) in self.forest.sward() {
+                scene.objects.push(Object { def, paint, pos: p, turn, alt: l.stand(p[0], p[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
+            }
+        }
+        for (i, (id, p)) in self.forest.herbs().into_iter().enumerate() {
+            let Some(def) = assets.def(id) else { continue };
+            scene.objects.push(Object { def, paint: 0, pos: p, turn: ((p[0] * 7.0 + p[1] * 13.0 + i as f32 * 0.0) * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+        }
+        scene.regrid();
+    }
+}
+
+impl Play for Timelapse {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, assets: &Assets, _cam_angle: f32, _dt: f32) {
+        self.frame += 1;
+        if self.frame % self.per_year == 0 && self.forest.year < self.years {
+            self.forest.step();
+            self.plant(scene, assets);
+        }
+    }
+    fn done(&self) -> bool {
+        self.forest.year >= self.years && self.frame > (self.years + 40) * self.per_year
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("timelapse: {} years, {} trees standing ({} took, {} died)", self.forest.year, self.forest.trees.len(), self.forest.born, self.forest.died);
+        self.forest.debug();
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        self.centre
+    }
+    fn camera(&self) -> Option<([f32; 2], f32)> {
+        Some((self.centre, self.frame as f32 / 60.0 * self.turn))
+    }
+}
+
+struct CaveWalk {
+    rock: cave::Cave,
+    path: Vec<([f32; 2], bool)>,
+    leg: usize,
+    pos: [f32; 2],
+    walker: usize,
+    spacing: f32,
+    pause: f32,
+    /// (what, the walker's height in slices, cut on) at each waypoint reached
+    seen: Vec<(usize, f32, bool)>,
+}
+
+const CAVE_SPEED: f32 = 40.0;
+/// Slices above the walker's feet the cutaway leaves standing: the walls round them, not the roof.
+const CUT_ABOVE: f32 = 22.0;
+
+impl CaveWalk {
+    fn under(&self) -> bool {
+        self.path[self.leg].1
+    }
+    fn place(&mut self, scene: &mut Scene) {
+        let under = self.under();
+        let h = self.rock.ground(self.pos, under);
+        let o = &mut scene.objects[self.walker];
+        o.pos = self.pos;
+        o.alt = h * self.spacing;
+        // the see-through round a body measures from the ground: only on the ground (or a cave's floor) is it right
+        scene.pushers.clear();
+        if h < 1.0 {
+            scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 12.0, strength: 0.0 });
+        }
+        scene.lights[0].pos = self.pos;
+        scene.cut = under.then(|| susuki::scene::Cut { pos: self.pos, height: (h + CUT_ABOVE) * self.spacing });
+    }
+}
+
+impl Play for CaveWalk {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        if self.leg + 1 >= self.path.len() {
+            self.pause += dt;
+        } else {
+            let to = self.path[self.leg + 1].0;
+            let d = [to[0] - self.pos[0], to[1] - self.pos[1]];
+            let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            let step = CAVE_SPEED * dt;
+            if len <= step {
+                self.pos = to;
+                self.leg += 1;
+                let h = self.rock.ground(self.pos, self.under());
+                self.seen.push((self.leg, h, self.under()));
+            } else {
+                self.pos = [self.pos[0] + d[0] / len * step, self.pos[1] + d[1] / len * step];
+                scene.objects[self.walker].turn = susuki::scene::facing(d);
+            }
+        }
+        self.place(scene);
+    }
+    fn done(&self) -> bool {
+        self.pause > 1.5
+    }
+    fn report(&self, cut: bool) -> bool {
+        let at = |leg: usize| self.seen.iter().find(|s| s.0 == leg);
+        let start = self.rock.ground(self.path[0].0, false);
+        let checks = [
+            ("starts on the roof's meadow (height > 40)", start > 40.0),
+            ("ramp foot is the ground (0)", at(2).is_some_and(|s| s.1 == 0.0)),
+            ("in the tunnel the roof is cut away", at(4).is_some_and(|s| s.2)),
+            ("under the skylight, on the hall floor with the cut on", at(6).is_some_and(|s| s.1 == 0.0 && s.2)),
+        ];
+        let mut ok = true;
+        for (what, pass) in checks {
+            println!("{} {what}", if pass { "PASS" } else { "FAIL" });
+            ok &= pass;
+        }
+        println!("roof top at start {start:.0} slices; hall {} cells", self.rock.hall_cells);
+        ok || cut
+    }
+    fn focus(&self) -> [f32; 2] {
+        self.pos
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    let help = format!("{HELP}{}", app::OPTIONS);
+    app::set_lighting(include_str!("ground.wgsl"));
+    app::main_in("examples/novum/assets", "novum", &help, &|_| true, &make);
+}
+
+/// In a browser: the assets and the level come in one pack, which tools/build-web.js writes before it builds this.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    app::web("novum", include_bytes!("../../target/web-assets.pack"), &make);
+}

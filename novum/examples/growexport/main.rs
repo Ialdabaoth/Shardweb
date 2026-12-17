@@ -1,0 +1,161 @@
+//! Grows nOvum's trees (grow.rs) and small plants (plants.rs) and writes them into the novum assets as objects the
+//! engine lights by their normals: for each, `sheets/grown-<name>.png` (painted as the upper-left light shows it),
+//! `sheets/grown-<name>.n.png` (normal, ramp and bias per pixel) and `ramps.png`. Each also gets a `-flat` twin with
+//! the same pixels and no normals, lit the old way, to compare. objects.json gains (or has replaced) these objects.
+//!
+//!   cargo run --release --example growexport
+
+#[allow(dead_code)]
+#[path = "../novum/grow.rs"]
+mod grow;
+#[allow(dead_code)]
+#[path = "../novum/plants.rs"]
+mod plants;
+#[allow(dead_code)]
+#[path = "../novum/cave.rs"]
+mod cave;
+#[allow(dead_code)]
+#[path = "../novum/land.rs"]
+mod land;
+#[allow(dead_code)]
+#[path = "../novum/ecology.rs"]
+mod ecology;
+
+use grow::{draw, species, Grove, Sheet};
+use serde_json::{json, Value};
+use std::path::Path;
+
+const DIR: &str = "examples/novum/assets";
+
+fn save(name: &str, s: &Sheet, sway: f32, solid: Option<f32>, out: &mut Vec<Value>) {
+    let (w, h) = ((s.w * s.count) as u32, s.h as u32);
+    for (id, normals) in [(format!("grown-{name}"), true), (format!("grown-{name}-flat"), false)] {
+        let file = format!("sheets/{id}.png");
+        susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
+        let n = Path::new(DIR).join(format!("sheets/{id}.n.png"));
+        if normals {
+            susuki::render::write_png(&n, &s.normals, w, h).expect("write normals");
+        } else {
+            let _ = std::fs::remove_file(&n);
+        }
+        let mut o = json!({
+            "id": id, "name": format!("Grown {name}"), "w": s.w, "h": s.h, "count": s.count,
+            "view": s.w * 4, "pos": [s.w * 2, (s.w as f32 * 2.9) as u32], "shadowSlice": 1, "lightScale": 1,
+            "maxSpacing": 1.5, "loop": 0, "fps": 8, "rate": 120, "bob": null, "parts": [],
+            "paints": [{"name": "Grown", "emissive": [], "blink": [], "frames": [file], "parts": []}],
+            "sway": sway,
+        });
+        if let Some(r) = solid {
+            o["solid"] = json!(r);
+        }
+        out.push(o);
+    }
+}
+
+/// The same sheet at half the height: slice z of the new one is the upper of slices 2z and 2z + 1 where it has a
+/// pixel, else the lower, so nothing thin is lost.
+fn half_height(s: &Sheet) -> Sheet {
+    let mut out = Sheet::new(s.w, s.h, s.count.div_ceil(2));
+    for z in 0..out.count {
+        for y in 0..s.h {
+            for x in 0..s.w {
+                let at = |z: usize| ((y * s.w * s.count) + z * s.w + x) * 4;
+                let up = (2 * z + 1).min(s.count - 1);
+                let from = if s.rgba[at(up) + 3] > 0 { at(up) } else { at(2 * z) };
+                let to = ((y * out.w * out.count) + z * out.w + x) * 4;
+                out.rgba[to..to + 4].copy_from_slice(&s.rgba[from..from + 4]);
+                out.normals[to..to + 4].copy_from_slice(&s.normals[from..from + 4]);
+            }
+        }
+    }
+    out
+}
+
+fn main() {
+    let mut out = Vec::new();
+    for (n, sp) in species().iter().enumerate() {
+        let mut g = Grove::new([64, 64, 56], 2.0);
+        g.plant(*sp, [32.0, 32.0], 11 + n as u64);
+        for _ in 0..sp.seasons {
+            g.season();
+        }
+        let name = sp.name.replace(' ', "-");
+        save(&name, &draw(&g), 0.4, Some(3.0), &mut out);
+    }
+    for kind in plants::Kind::ALL {
+        // drawn at twice their height against the people (Heph 2026-12-17): every other slice
+        let s = half_height(&plants::plant(kind, 1.0, 7));
+        save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, &mut out);
+    }
+    // a cavern shard's rock, in chunks
+    let rock = cave::Cave::new(42);
+    let mut chunks = 0;
+    for cy in 0..cave::SIZE / cave::CHUNK {
+        for cx in 0..cave::SIZE / cave::CHUNK {
+            let Some(s) = rock.chunk(cx, cy, 42) else { continue };
+            let id = format!("cave-{cx}-{cy}");
+            let file = format!("sheets/{id}.png");
+            let (w, h) = ((s.w * s.count) as u32, s.h as u32);
+            susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
+            susuki::render::write_png(&Path::new(DIR).join(format!("sheets/{id}.n.png")), &s.normals, w, h).expect("write normals");
+            out.push(json!({
+                "id": id, "name": format!("Cave rock {cx},{cy}"), "w": s.w, "h": s.h, "count": s.count,
+                "view": 96, "pos": [48, 80], "shadowSlice": 0, "lightScale": 1,
+                "maxSpacing": 1.5, "loop": 0, "fps": 8, "rate": 120, "bob": null, "parts": [],
+                "paints": [{"name": "Rock", "emissive": [], "blink": [], "frames": [file], "parts": []}],
+            }));
+            chunks += 1;
+        }
+    }
+    println!("cave: {} hall cells, {chunks} chunks", rock.hall_cells);
+    // a real shard from genesis (genesis --export SEED), if one was written
+    let shard_path = std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into());
+    land::Land::register_ramps();
+    if let (Ok(l), true) = (land::Land::load(&shard_path), std::env::var("SHARD_CHUNKS").is_ok()) {
+        let t = std::time::Instant::now();
+        let years = std::env::var("ECO_YEARS").ok().and_then(|y| y.parse().ok()).unwrap_or(80);
+        let eco = ecology::grow(&l, years);
+        println!("ecology {years} years: {} trees standing ({} took, {} died), {} small plants, {:.2} s", eco.trees.len(), eco.born, eco.died, eco.herbs.len(), t.elapsed().as_secs_f32());
+        let world = l.world();
+        let (cols, rows) = ((world[0] as usize).div_ceil(land::CHUNK), (world[1] as usize).div_ceil(land::CHUNK));
+        let mut chunks = 0;
+        let mut texels = 0usize;
+        for cy in 0..rows {
+            for cx in 0..cols {
+                let Some(s) = l.chunk(cx, cy, Some(&eco.floor_light)) else { continue };
+                let id = format!("shard-{cx}-{cy}");
+                let file = format!("sheets/{id}.png");
+                let (w, h) = ((s.w * s.count) as u32, s.h as u32);
+                texels += s.rgba.chunks(4).filter(|p| p[3] > 0).count();
+                susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
+                susuki::render::write_png(&Path::new(DIR).join(format!("sheets/{id}.n.png")), &s.normals, w, h).expect("write normals");
+                out.push(json!({
+                    "id": id, "name": format!("Shard ground {cx},{cy}"), "w": s.w, "h": s.h, "count": s.count,
+                    "view": 128, "pos": [64, 100], "shadowSlice": 0, "lightScale": 1,
+                    "maxSpacing": 1.5, "loop": 0, "fps": 8, "rate": 120, "bob": null, "parts": [],
+                    "paints": [{"name": "Ground", "emissive": [], "blink": [], "frames": [file], "parts": []}],
+                }));
+                chunks += 1;
+            }
+        }
+        println!("shard {} ({shard_path}): {chunks} chunks, {texels} texels set, {:.1} s", l.seed, t.elapsed().as_secs_f32());
+    }
+    // the ramps, one a row
+    let ramps = grow::ramps();
+    let mut px = Vec::new();
+    for r in &ramps {
+        for c in r {
+            px.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    susuki::render::write_png(&Path::new(DIR).join("ramps.png"), &px, 4, ramps.len() as u32).expect("write ramps");
+    // objects.json: replace any earlier grown objects
+    let path = Path::new(DIR).join("objects.json");
+    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("objects.json")).expect("parse");
+    let objects = m["objects"].as_array_mut().expect("objects");
+    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("shard-") });
+    let ids: Vec<String> = out.iter().map(|o| o["id"].as_str().unwrap().to_string()).collect();
+    objects.extend(out);
+    std::fs::write(&path, serde_json::to_string(&m).expect("json")).expect("write objects.json");
+    println!("{} objects ({}), {} ramps", ids.len(), ids.join(", "), ramps.len());
+}
