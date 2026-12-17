@@ -418,7 +418,7 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
     }
     // the time of day, and the lights nearest the middle of the picture
     let sky = scene.sky();
-    let dark = sky.map_or(0.0, |s| s.dark);
+    let dark = sky.map_or(0.0, |s| s.dark).max(scene.lamps_by_day.clamp(0.0, 1.0));
     let mut lights = [[0f32; 4]; MAX_LIGHTS];
     let mut light_col = [[0f32; 4]; MAX_LIGHTS];
     let mut count = 0;

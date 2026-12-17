@@ -260,6 +260,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         }
         "lightlab" => lightlab(assets),
         "cave" => cave_walk(assets, args),
+        "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
         "shard" => shard_view(assets, args),
         "timelapse" => timelapse(assets, args),
@@ -506,9 +507,166 @@ fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
         ([100.0, 106.0], true),
         ([cave::SKYLIGHT[0] - 2.0, cave::SKYLIGHT[1] + 4.0], true),
     ];
-    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new(), sight_key: None };
+    let walk = CaveWalk { rock, path, leg: 0, pos: [0.0; 2], walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new(), sight_key: None, marks: Vec::new(), reach: SIGHT_REACH };
     let mut walk = walk;
     walk.pos = walk.path[0].0;
+    walk.place(&mut scene, 0.0, 0.0);
+    scene.focus = walk.pos;
+    Ok(Setup { play: Some(Box::new(walk)), scale: 3.0, tilt, ..Setup::new(scene) })
+}
+
+/// A big cavern (cave::Cave::big, exported by growexport with BIGCAVE=n): in from the west cliff, then hall to hall
+/// under each skylight, by the widest way. BIGCAVE (px, default 384) and BIGCAVE_HALLS must match the export.
+fn big_cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let n: usize = std::env::var("BIGCAVE").ok().and_then(|v| v.parse().ok()).unwrap_or(448);
+    let halls = std::env::var("BIGCAVE_HALLS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let rock = cave::Cave::big(7, n, halls);
+    let tilt = args.tilt.unwrap_or(40.0);
+    let spacing = app::tilted(tilt).1;
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], paint: usize, scale: f32| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run BIGCAVE={n} cargo run --release --example growexport"))?;
+        // rock chunks stand as cut; caps and people turn as they like
+        let turn = if id.starts_with("bigcave-") { 0.0 } else { (pos[0] * 1.7 + pos[1]) % 6.283 };
+        objects.push(Object { def, paint, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale });
+        Ok(objects.len() - 1)
+    };
+    let chunks = n.div_ceil(cave::CHUNK);
+    for cy in 0..chunks {
+        for cx in 0..chunks {
+            let id = format!("bigcave-{cx}-{cy}");
+            if assets.def(&id).is_some() {
+                put(&id, [(cx * cave::CHUNK + cave::CHUNK / 2) as f32, (cy * cave::CHUNK + cave::CHUNK / 2) as f32], 0, 1.0)?;
+            }
+        }
+    }
+    // cells one can walk: the hollow (and the open ground outside the rock), kept 3 px off the walls
+    let idx = |x: i32, y: i32| y as usize * n + x as usize;
+    let open = |x: i32, y: i32| x >= 0 && y >= 0 && x < n as i32 && y < n as i32 && (rock.hollow[idx(x, y)] > 0.0 || rock.top[idx(x, y)] <= 0.0);
+    let roomy = |x: i32, y: i32| (-3..=3).all(|dy| (-3..=3).all(|dx| dx * dx + dy * dy > 10 || open(x + dx, y + dy)));
+    let walk_ok: Vec<bool> = (0..n * n).map(|i| roomy((i % n) as i32, (i / n) as i32)).collect();
+    let bfs = |from: [f32; 2], to: [f32; 2]| -> Vec<[f32; 2]> {
+        let snap = |p: [f32; 2]| {
+            // the nearest walkable cell
+            let (px, py) = (p[0].round() as i32, p[1].round() as i32);
+            let mut best = (i32::MAX, px, py);
+            for r in 0..12 {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let (x, y) = (px + dx, py + dy);
+                        if x >= 0 && y >= 0 && x < n as i32 && y < n as i32 && walk_ok[idx(x, y)] && dx * dx + dy * dy < best.0 {
+                            best = (dx * dx + dy * dy, x, y);
+                        }
+                    }
+                }
+                if best.0 < i32::MAX {
+                    break;
+                }
+            }
+            (best.1, best.2)
+        };
+        let (s, t) = (snap(from), snap(to));
+        let mut prev = vec![u32::MAX; n * n];
+        let mut q = std::collections::VecDeque::new();
+        prev[idx(s.0, s.1)] = idx(s.0, s.1) as u32;
+        q.push_back(s);
+        while let Some((x, y)) = q.pop_front() {
+            if (x, y) == t {
+                break;
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let (a, b) = (x + dx, y + dy);
+                if a >= 0 && b >= 0 && a < n as i32 && b < n as i32 && walk_ok[idx(a, b)] && prev[idx(a, b)] == u32::MAX {
+                    prev[idx(a, b)] = idx(x, y) as u32;
+                    q.push_back((a, b));
+                }
+            }
+        }
+        let mut cells = Vec::new();
+        let mut i = idx(t.0, t.1);
+        if prev[i] == u32::MAX {
+            return vec![to];
+        }
+        while prev[i] as usize != i {
+            cells.push([(i % n) as f32, (i / n) as f32]);
+            i = prev[i] as usize;
+        }
+        cells.reverse();
+        // a waypoint every 6 cells, then the corners smoothed
+        let mut way: Vec<[f32; 2]> = cells.iter().step_by(6).copied().collect();
+        if let Some(l) = cells.last() {
+            way.push(*l);
+        }
+        for _ in 0..2 {
+            for k in 1..way.len().saturating_sub(1) {
+                let m = [(way[k - 1][0] + way[k + 1][0]) * 0.5, (way[k - 1][1] + way[k + 1][1]) * 0.5];
+                let c = [(way[k][0] + m[0]) * 0.5, (way[k][1] + m[1]) * 0.5];
+                if walk_ok[idx(c[0].round() as i32, c[1].round() as i32)] {
+                    way[k] = c;
+                }
+            }
+        }
+        way
+    };
+    // the way: outside the cliff, in, then to each skylight, nearest first
+    let start = [rock.mouth.0[0], rock.mouth.0[1]];
+    let mut path = vec![(start, false)];
+    let mut marks = Vec::new();
+    let mut at = start;
+    let mut left: Vec<([f32; 2], f32)> = rock.skylights.clone();
+    let mut goals = vec![rock.mouth.1];
+    while !left.is_empty() {
+        let (k, _) = left.iter().enumerate().min_by(|a, b| {
+            let d = |p: [f32; 2]| (p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2);
+            d(a.1 .0).total_cmp(&d(b.1 .0))
+        }).unwrap();
+        let s = left.remove(k);
+        at = s.0;
+        goals.push(s.0);
+    }
+    let mut from = start;
+    for (g, goal) in goals.iter().enumerate() {
+        for p in bfs(from, *goal) {
+            path.push((p, true));
+        }
+        from = path.last().unwrap().0;
+        if g > 0 {
+            marks.push(path.len() - 1);
+        }
+    }
+    // glowing caps round the hall floors, away from the skylights' light
+    let mut caps = Vec::new();
+    for (h, m) in rock.halls.iter().enumerate() {
+        for k in 0..11 {
+            let a = h as f32 * 1.3 + k as f32 * 0.9;
+            let r = 8.0 + 4.0 * k as f32;
+            let p = [m[0] + a.cos() * r, m[1] + a.sin() * r];
+            let (x, y) = (p[0].round() as i32, p[1].round() as i32);
+            let lit = rock.skylights.iter().any(|s| (s.0[0] - p[0]).powi(2) + (s.0[1] - p[1]).powi(2) < (s.1 + 4.0).powi(2));
+            if x > 2 && y > 2 && x < n as i32 - 2 && y < n as i32 - 2 && rock.covered(p) && !lit && roomy(x, y) {
+                caps.push(p);
+            }
+        }
+    }
+    for (i, c) in caps.iter().enumerate() {
+        put("shroom", *c, 1 + i % 2, if i % 3 == 0 { 0.75 } else { 0.5 })?;
+    }
+    let walker = put("swordsman-run", [0.0, 0.0], 0, 1.0)?;
+    let mut scene = Scene::new(objects, [n as f32, n as f32], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
+    scene.lights.push(Light { pos: [0.0, 0.0], radius: 64.0, colour: [1.0, 0.72, 0.42], strength: 1.0 });
+    for (p, r) in &rock.skylights {
+        scene.lights.push(Light { pos: *p, radius: r * 3.0 + 16.0, colour: [1.0, 0.96, 0.82], strength: 1.0 });
+    }
+    for (i, c) in caps.iter().enumerate() {
+        if i % 2 == 0 {
+            scene.lights.push(Light { pos: *c, radius: 30.0, colour: [0.45, 0.85, 1.0], strength: 0.85 });
+        }
+    }
+    println!("big cavern {n} px: {} halls, {} skylights, {} caps, way {} waypoints", rock.halls.len(), rock.skylights.len(), caps.len(), path.len());
+    let reach = std::env::var("SIGHT_REACH").ok().and_then(|v| v.parse().ok()).unwrap_or(130.0);
+    let mut walk = CaveWalk { rock, path, leg: 0, pos: start, walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new(), sight_key: None, marks, reach };
     walk.place(&mut scene, 0.0, 0.0);
     scene.focus = walk.pos;
     Ok(Setup { play: Some(Box::new(walk)), scale: 3.0, tilt, ..Setup::new(scene) })
@@ -682,6 +840,9 @@ struct CaveWalk {
     memory: Vec<bool>,
     in_sight: Vec<(usize, usize)>,
     sight_key: Option<(i32, i32, i32)>,
+    /// Big caves: the waypoints under the skylights (empty: the small cave's checks), and how far sight floods.
+    marks: Vec<usize>,
+    reach: f32,
 }
 
 const CAVE_SPEED: f32 = 40.0;
@@ -717,6 +878,11 @@ impl CaveWalk {
         // worked out again only when the walker steps into another cell (or the camera turns): what is in sight
         // does not flutter as they move within one
         let key = (self.pos[0].round() as i32, self.pos[1].round() as i32, (cam_angle * 16.0).round() as i32);
+        if std::env::var("SIGHT_TRACE").is_ok() && inside != scene.sight.is_some() {
+            println!("leg {} at {:?}: inside {inside}", self.leg, self.pos);
+        }
+        // under rock the lamps shine by day as by night, coming on as the eyes get used to the dark
+        scene.lamps_by_day = if inside { (scene.lamps_by_day + dt / SIGHT_FADE).min(1.0) } else { (scene.lamps_by_day - dt / SIGHT_FADE).max(0.0) };
         if !inside {
             scene.sight = None;
             self.sight_key = None;
@@ -725,13 +891,13 @@ impl CaveWalk {
             if self.sight_key != Some(key) || scene.sight.is_none() {
                 self.sight_key = Some(key);
                 let toward = [cam_angle.sin(), cam_angle.cos()];
-                scene.sight = Some(self.rock.sight(self.pos, toward, SIGHT_REACH, app::SIGHT_KNEE as u8, &mut self.memory));
+                scene.sight = Some(self.rock.sight(self.pos, toward, self.reach, app::SIGHT_KNEE as u8, &mut self.memory));
             }
             if let Some(s) = &mut scene.sight {
                 s.fade = fade;
             }
         }
-        if let (Some(s), Ok(path), true) = (&scene.sight, std::env::var("SIGHT_DUMP"), self.leg == 4) {
+        if let (Some(s), Ok(path), true) = (&scene.sight, std::env::var("SIGHT_DUMP"), self.leg == std::env::var("SIGHT_LEG").ok().and_then(|v| v.parse().ok()).unwrap_or(4)) {
             let px: Vec<u8> = s.cells.iter().flat_map(|c| match c[1] { 1 => [c[0], 200, 60, 255], 2 => [40, 40, 120, 255], _ => [0, 0, 0, 255] }).collect();
             let _ = susuki::render::write_png(std::path::Path::new(&path), &px, s.cols, s.rows);
             println!("sight dumped; camera angle {cam_angle}");
@@ -773,6 +939,25 @@ impl Play for CaveWalk {
     }
     fn report(&self, cut: bool) -> bool {
         let at = |leg: usize| self.seen.iter().find(|s| s.0 == leg);
+        if !self.marks.is_empty() {
+            let cells = self.rock.n * self.rock.n;
+            let inside: Vec<_> = self.in_sight.iter().filter(|v| v.1 > 0).collect();
+            let checks = [
+                ("walked in from outside the cliff", !self.rock.in_cavern(self.path[0].0)),
+                ("stood in every skylight's sunbeam", self.marks.iter().all(|&m| at(m).is_some() && { let p = self.path[m].0; let i = p[1].round() as usize * self.rock.n + p[0].round() as usize; self.rock.sky[i] })),
+                ("the way never passes through rock", self.path.iter().all(|(p, _)| { let i = p[1].round() as usize * self.rock.n + p[0].round() as usize; self.rock.hollow[i] > 0.0 || self.rock.top[i] <= 0.0 })),
+                ("in the halls only part of the cave is in sight", !inside.is_empty() && inside.iter().all(|v| v.1 < cells / 4)),
+                ("much of the cave seen by the end", self.memory.iter().filter(|&&m| m).count() > self.rock.hall_cells / 2),
+            ];
+            let mut ok = true;
+            for (what, pass) in checks {
+                println!("{} {what}", if pass { "PASS" } else { "FAIL" });
+                ok &= pass;
+            }
+            let most = inside.iter().map(|v| v.1).max().unwrap_or(0);
+            println!("hall {} cells; {} remembered; most in sight at once {most}; leg {} of {} waypoints at {:?}; marks {:?}", self.rock.hall_cells, self.memory.iter().filter(|&&m| m).count(), self.leg, self.path.len(), self.pos, self.marks);
+            return ok || cut;
+        }
         let start = self.rock.ground(self.path[0].0, false);
         let checks = [
             ("starts on the roof's meadow (height > 40)", start > 40.0),

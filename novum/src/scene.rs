@@ -398,6 +398,9 @@ pub struct Scene {
     /// Only what is drawn is limited: the sun's view and the lamps still see the whole world, so light comes in
     /// through a skylight and a hidden chamber still throws its shadow.
     pub sight: Option<Sight>,
+    /// How much the lamps shine however light the sky is (0..1): by day they are lost in the daylight (0), but
+    /// under rock there is no daylight to lose them in (a cavern sets 1 while one is inside).
+    pub lamps_by_day: f32,
     /// Ground with height under everything (see `Terrain`); the renderer is given it once, as the scene is made.
     pub terrain: Option<Terrain>,
     /// The sway test only: the object that `update` makes the one pusher follow.
@@ -540,6 +543,7 @@ impl Scene {
             pushers: Vec::new(),
             cut: None,
             sight: None,
+            lamps_by_day: 0.0,
             terrain: None,
             pusher_object: None,
             sprites: Vec::new(),

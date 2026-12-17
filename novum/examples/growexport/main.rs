@@ -142,13 +142,21 @@ fn main() {
         let s = half_height(&plants::plant(kind, 1.0, 7));
         save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, &mut out);
     }
-    // a cavern shard's rock, in chunks
-    let rock = cave::Cave::new(42);
+    // a cavern shard's rock, in chunks; and, with BIGCAVE=n (px across), a big one with several halls
+    let mut rocks = vec![("cave", cave::Cave::new(42))];
+    if let Some(n) = std::env::var("BIGCAVE").ok().and_then(|v| v.parse::<usize>().ok()) {
+        let halls = std::env::var("BIGCAVE_HALLS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+        let t = std::time::Instant::now();
+        let big = cave::Cave::big(7, n, halls);
+        println!("big cave: {n} px, {} halls, {} hall cells, {} skylights, made in {:.1} s", big.halls.len(), big.hall_cells, big.skylights.len(), t.elapsed().as_secs_f32());
+        rocks.push(("bigcave", big));
+    }
+    for (name, rock) in &rocks {
     let mut chunks = 0;
-    for cy in 0..cave::SIZE / cave::CHUNK {
-        for cx in 0..cave::SIZE / cave::CHUNK {
+    for cy in 0..rock.n / cave::CHUNK {
+        for cx in 0..rock.n / cave::CHUNK {
             let Some(s) = rock.chunk(cx, cy, 42) else { continue };
-            let id = format!("cave-{cx}-{cy}");
+            let id = format!("{name}-{cx}-{cy}");
             let file = format!("sheets/{id}.png");
             let (w, h) = ((s.w * s.count) as u32, s.h as u32);
             susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
@@ -162,7 +170,8 @@ fn main() {
             chunks += 1;
         }
     }
-    println!("cave: {} hall cells, {chunks} chunks", rock.hall_cells);
+    println!("{name}: {} hall cells, {chunks} chunks", rock.hall_cells);
+    }
     // a real shard from genesis (genesis --export SEED), if one was written
     let shard_path = std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into());
     land::Land::register_ramps();
@@ -209,7 +218,7 @@ fn main() {
     let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("objects.json")).expect("parse");
     let objects = m["objects"].as_array_mut().expect("objects");
     bugs(&mut out);
-    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("shard-") && !id.starts_with("bug-") });
+    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("bigcave-") && !id.starts_with("shard-") && !id.starts_with("bug-") });
     let ids: Vec<String> = out.iter().map(|o| o["id"].as_str().unwrap().to_string()).collect();
     objects.extend(out);
     std::fs::write(&path, serde_json::to_string(&m).expect("json")).expect("write objects.json");
