@@ -16,6 +16,8 @@ mod land;
 mod ecology;
 mod insects;
 #[allow(dead_code)]
+mod people;
+#[allow(dead_code)]
 mod grow;
 mod field;
 mod game;
@@ -259,6 +261,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
             Ok(Setup { play: Some(play), ..Setup::new(scene) })
         }
         "lightlab" => lightlab(assets),
+        "people" => people_lineup(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -297,6 +300,30 @@ fn lightlab(assets: &Assets) -> Result<Setup, String> {
     scene.day_secs = std::env::var("DAY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     scene.focus = [180.0, 140.0];
     Ok(Setup { scale: 3.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// People (people.rs) beside the swordsman for scale: the Smith from the front, three quarters, the side and the
+/// back, on grass, in daylight and a lamp. DAY sets the hour.
+fn people_lineup(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<(), String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(())
+    };
+    put("swordsman-idle", [40.0, 60.0], 0.0)?;
+    for (k, turn) in [0.0f32, 0.8, 1.57, 3.14].iter().enumerate() {
+        put("person-smith", [80.0 + k as f32 * 40.0, 60.0], *turn)?;
+    }
+    for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern"].iter().enumerate() {
+        let _ = put(id, [30.0 + k as f32 * 52.0, 82.0], k as f32);
+    }
+    let mut scene = Scene::new(objects, [260.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4));
+    scene.lights.push(Light { pos: [200.0, 70.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
+    scene.focus = [125.0, 55.0];
+    Ok(Setup { scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 /// Insects (insects.rs) over seed 7's meadow by a lake: a walker strolls through the flowers and along the water,

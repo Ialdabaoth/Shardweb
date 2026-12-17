@@ -20,6 +20,9 @@ mod land;
 #[allow(dead_code)]
 #[path = "../novum/ecology.rs"]
 mod ecology;
+#[allow(dead_code)]
+#[path = "../novum/people.rs"]
+mod people;
 
 use grow::{draw, species, Grove, Sheet};
 use serde_json::{json, Value};
@@ -74,6 +77,22 @@ fn bug(id: &str, w: usize, h: usize, frames: &[Vec<(usize, usize, [u8; 3])>], pa
     out.push(json!({
         "id": id, "name": id, "w": w, "h": h, "count": 1, "view": 16, "pos": [8, 12], "shadowSlice": 0, "lightScale": 1,
         "maxSpacing": 1.5, "loop": 0, "fps": fps, "rate": 120, "bob": null, "parts": [], "paints": ps, "sway": 0.0,
+    }));
+}
+
+/// A person (people.rs) as one still object lit by its normals: `person-<name>`.
+fn person(name: &str, s: &Sheet, emissive: &[[u8; 3]], out: &mut Vec<Value>) {
+    let (w, h) = ((s.w * s.count) as u32, s.h as u32);
+    let id = format!("person-{name}");
+    let file = format!("sheets/{id}.png");
+    susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
+    susuki::render::write_png(&Path::new(DIR).join(format!("sheets/{id}.n.png")), &s.normals, w, h).expect("write normals");
+    out.push(json!({
+        "id": id, "name": format!("Person: {name}"), "w": s.w, "h": s.h, "count": s.count,
+        "view": s.w * 4, "pos": [s.w * 2, (s.w as f32 * 2.9) as u32], "shadowSlice": 1, "lightScale": 1,
+        "maxSpacing": 1.5, "loop": 0, "fps": 8, "rate": 120, "bob": null, "parts": [],
+        "paints": [{"name": name, "emissive": emissive, "blink": [], "frames": [file], "parts": []}],
+        "sway": 0.0,
     }));
 }
 
@@ -142,6 +161,7 @@ fn main() {
         let s = half_height(&plants::plant(kind, 1.0, 7));
         save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, &mut out);
     }
+    person("smith", &people::smith().sheet(28, 28, 36), &[people::GEM], &mut out);
     // a cavern shard's rock, in chunks; and, with BIGCAVE=n (px across), a big one with several halls
     let mut rocks = vec![("cave", cave::Cave::new(42))];
     if let Some(n) = std::env::var("BIGCAVE").ok().and_then(|v| v.parse::<usize>().ok()) {
@@ -218,7 +238,7 @@ fn main() {
     let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("objects.json")).expect("parse");
     let objects = m["objects"].as_array_mut().expect("objects");
     bugs(&mut out);
-    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("bigcave-") && !id.starts_with("shard-") && !id.starts_with("bug-") });
+    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("bigcave-") && !id.starts_with("shard-") && !id.starts_with("bug-") && !id.starts_with("person-") });
     let ids: Vec<String> = out.iter().map(|o| o["id"].as_str().unwrap().to_string()).collect();
     objects.extend(out);
     std::fs::write(&path, serde_json::to_string(&m).expect("json")).expect("write objects.json");

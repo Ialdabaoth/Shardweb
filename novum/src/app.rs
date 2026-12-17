@@ -603,7 +603,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
             renderer.set_ui(&ui.quads);
         }
         if let Some(sight) = &scene.sight { renderer.set_sight(sight); }
-        renderer.draw(&globals(assets, &scene, &cam, args.lit, true), &instances, &solid, &effects, None);
+        renderer.draw(&globals(assets, &scene, &cam, args.lit, std::env::var("NO_OUTLINE").is_err()), &instances, &solid, &effects, None);
         let t_sent = Instant::now();
         renderer.wait();
         let t2 = Instant::now();
@@ -929,7 +929,7 @@ impl App<'_> {
             tilt: self.args.tilt.unwrap_or(tilt),
             auto: tour,
             lit: self.args.lit,
-            outline: true,
+            outline: std::env::var("NO_OUTLINE").is_err(),
             scale: self.args.scale.unwrap_or(scale).max(0.1),
             last: now,
             frame: 0,
