@@ -171,9 +171,15 @@ fn main() {
     person("smith", &[sheet(&people::Pose::default())], 8, &glow, &mut out);
     person("smith-idle", &(0..4).map(|k| sheet(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
     person("smith-walk", &(0..8).map(|k| sheet(&people::walk(k))).collect::<Vec<_>>(), 10, &glow, &mut out);
+    // the tall build (Heph 2026-12-18): the same head on a body about twice as high, with finer things on it
+    let tall = |p: &people::Pose| people::smith_as(p, &people::TALL).sheet(52, 52, 68);
+    person("smith-tall", &[tall(&people::Pose::default())], 8, &glow, &mut out);
+    person("smith-tall-idle", &(0..4).map(|k| tall(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
+    person("smith-tall-sassy", &(0..8).map(|k| people::grounded(&people::smith_as(&people::gait(k, &people::SASSY), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 8, &glow, &mut out);
+    person("smith-tall-timid", &(0..8).map(|k| people::grounded(&people::smith_as(&people::gait(k, &people::TIMID), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 14, &glow, &mut out);
     // bearings (Heph 2026-12-18: heart): the same walk carried with sass, or timidly
-    person("smith-sassy", &(0..8).map(|k| sheet(&people::gait(k, &people::SASSY))).collect::<Vec<_>>(), 8, &glow, &mut out);
-    person("smith-timid", &(0..8).map(|k| sheet(&people::gait(k, &people::TIMID))).collect::<Vec<_>>(), 14, &glow, &mut out);
+    person("smith-sassy", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::SASSY)), 30, 30, 36).0).collect::<Vec<_>>(), 8, &glow, &mut out);
+    person("smith-timid", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::TIMID)), 30, 30, 36).0).collect::<Vec<_>>(), 14, &glow, &mut out);
     if let Ok(v) = std::env::var("BEARING_TRY") {
         // tuning: frames 0, 2, 4, 6 of a bearing's gait as stills try-0..3
         let b = if v == "timid" { people::TIMID } else { people::SASSY };

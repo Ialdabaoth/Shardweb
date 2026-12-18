@@ -488,6 +488,33 @@ fn boxy(c: V3, h: V3, r: f32, mat: Mat) -> Part {
 /// trousers into heavy boots, big gloves, and an oversized hammer resting head down at the right side, a gem glowing
 /// in its face.
 pub fn smith(pose: &Pose) -> Figure {
+    smith_as(pose, &CHIBI)
+}
+
+/// A build: how the body below the head is scaled (the head is the same size in every build), and whether the
+/// finer things a bigger body has room for are put on.
+#[derive(Clone, Copy)]
+pub struct Build {
+    /// Body height and width, times the figure as modelled.
+    pub z: f32,
+    pub xy: f32,
+    /// A pose's shifts (bounce, sway) times this.
+    pub shift: f32,
+    pub detail: bool,
+}
+/// About two and a half heads: the 32 px figure.
+pub const CHIBI: Build = Build { z: BODY_Z, xy: 1.0, shift: 1.0, detail: false };
+/// About four and a half heads on the same head (Heph 2026-12-18: twice the height, less chibi, new detail).
+pub const TALL: Build = Build { z: 1.95, xy: 1.32, shift: 2.2, detail: true };
+
+impl Build {
+    /// Where the head's middle sits.
+    fn head(&self) -> V3 {
+        [0.0, 0.3, 20.0 * self.z + 7.2]
+    }
+}
+
+pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
     let head = [0.0, 0.3, 26.4];
     let hr = [5.2, 4.2, 4.6];
     let mut p = Vec::new();
@@ -543,6 +570,23 @@ pub fn smith(pose: &Pose) -> Figure {
                 bones.push($b);
             }
         };
+    }
+    if build.detail {
+        // what a taller body has room for: the apron's straps over the shoulders, a pocket on its skirt with a
+        // stud, a pouch on the belt at the right hip, leather patches on the knees
+        for sx in [-1.0f32, 1.0] {
+            p.push(tube([sx * 1.6, 2.2, 18.3], [sx * 2.5, 0.6, 19.6], 0.4, 0.4, Mat::Apron));
+        }
+        tag!(TORSO);
+        p.push(ell([1.0, 3.25, 11.0], [0.3, 0.25, 0.22], Mat::Bronze));
+        p.push(boxy([1.0, 3.0, 10.4], [1.0, 0.3, 0.75], 0.2, Mat::Boots));
+        p.push(ell([3.2, 1.6, 11.9], [0.35, 0.3, 0.25], Mat::Bronze));
+        p.push(boxy([3.1, 1.0, 11.4], [0.8, 0.8, 0.8], 0.3, Mat::Apron));
+        tag!(PELVIS);
+        p.push(ell([-2.2, 1.6, 7.4], [1.2, 0.7, 0.9], Mat::Apron));
+        tag!(SHIN_L);
+        p.push(ell([2.2, 1.6, 7.4], [1.2, 0.7, 0.9], Mat::Apron));
+        tag!(SHIN_R);
     }
     p.push(tube([0.0, 0.0, 19.8], [0.0, 0.2, 22.4], 1.2, 1.2, Mat::Skin));
     tag!(TORSO);
@@ -616,9 +660,10 @@ pub fn smith(pose: &Pose) -> Figure {
         tag!(thigh);
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
-    let new_head = [0.0, 0.3, 21.6];
+    let new_head = build.head();
     let grow = 1.3;
-    let squash = |v: V3| [v[0], v[1], v[2] * BODY_Z];
+    let squash = |v: V3| [v[0] * build.xy, v[1] * build.xy, v[2] * build.z];
+    let pose = &Pose { shift: mul(pose.shift, build.shift), ..*pose };
     let mut pivots = [[0.0f32; 3]; BONES];
     pivots[PELVIS] = squash([0.0, 0.0, 11.9]);
     pivots[TORSO] = squash([0.0, 0.0, 13.0]);
@@ -642,7 +687,7 @@ pub fn smith(pose: &Pose) -> Figure {
             let shape = if bone == HEAD {
                 q.shape.map(&|v| add(new_head, mul(sub(v, head), grow)), [grow; 3])
             } else {
-                q.shape.map(&squash, [1.0, 1.0, BODY_Z])
+                q.shape.map(&squash, [build.xy, build.xy, build.z])
             };
             Part { shape: Shape::Moved(Box::new(shape), moves[bone].inverse()), mat: q.mat }
         })
@@ -792,6 +837,29 @@ pub fn tail_root() -> V3 {
 /// The tail's root in `pose`: carried with the head (a hunch, a sway, a bounce, rising on tiptoe).
 pub fn tail_root_in(pose: &Pose) -> V3 {
     smith(pose).carry.apply(tail_root())
+}
+/// A figure's sheet with its lowest voxel set on the ground (a bent-legged run or a tiptoe must not float), and how
+/// many slices it was dropped by (what hangs from it, like the tail's root, drops with it).
+pub fn grounded(fig: &Figure, w: usize, h: usize, count: usize) -> (Sheet, f32) {
+    let mut s = fig.sheet(w, h, count);
+    let filled = |s: &Sheet, z: usize| (0..h).any(|y| (0..w).any(|x| s.rgba[((y * w * count) + z * w + x) * 4 + 3] > 0));
+    let drop = (0..count).find(|&z| filled(&s, z)).unwrap_or(0);
+    if drop > 0 {
+        for y in 0..h {
+            let row = y * w * count * 4;
+            for buf in [&mut s.rgba, &mut s.normals] {
+                buf.copy_within(row + drop * w * 4..row + w * count * 4, row);
+                buf[row + (count - drop) * w * 4..row + w * count * 4].fill(0);
+            }
+        }
+    }
+    (s, drop as f32)
+}
+
+/// The same for a build: the root rides the head, which sits higher on a taller body.
+pub fn tail_root_as(pose: &Pose, build: &Build) -> V3 {
+    let up = build.head()[2] - CHIBI.head()[2];
+    smith_as(pose, build).carry.apply(add(tail_root(), [0.0, 0.0, up]))
 }
 pub const LOCKS: [f32; 5] = [3.0, 3.0, 2.6, 2.0, 1.2];
 /// Slices between one lock's middle and the next.

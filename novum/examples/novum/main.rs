@@ -380,9 +380,29 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
         Ok(objects.len() - 1)
     };
     let mut walkers = Vec::new();
-    for (id, centre, speed, fps, dir, bearing) in [("person-smith-sassy", [62.0, 64.0], 10.0, 8.0, 1.0, people::SASSY), ("person-smith-timid", [148.0, 64.0], 20.0, 14.0, -1.0, people::TIMID)] {
+    let both = std::env::var("BEARING_SIZES").is_ok();
+    let list: Vec<(&str, [f32; 2], f32, f32, f32, people::Bearing, people::Build)> = if both {
+        // BEARING_SIZES: the chibi and the tall build side by side, each with both bearings
+        vec![
+            ("person-smith-sassy", [40.0, 70.0], 10.0, 8.0, 1.0, people::SASSY, people::CHIBI),
+            ("person-smith-tall-sassy", [110.0, 70.0], 17.0, 8.0, 1.0, people::SASSY, people::TALL),
+            ("person-smith-timid", [180.0, 70.0], 20.0, 14.0, -1.0, people::TIMID, people::CHIBI),
+            ("person-smith-tall-timid", [250.0, 70.0], 30.0, 14.0, -1.0, people::TIMID, people::TALL),
+        ]
+    } else {
+        vec![("person-smith-sassy", [62.0, 64.0], 10.0, 8.0, 1.0, people::SASSY, people::CHIBI), ("person-smith-timid", [148.0, 64.0], 20.0, 14.0, -1.0, people::TIMID, people::CHIBI)]
+    };
+    for (id, centre, speed, fps, dir, bearing, build) in list {
         // the tail's root in each frame of the gait
-        let roots: Vec<[f32; 3]> = (0..8).map(|k| people::tail_root_in(&people::gait(k, &bearing))).collect();
+        let (w, c) = if build.detail { (52, 68) } else { (30, 36) };
+        let roots: Vec<[f32; 3]> = (0..8)
+            .map(|k| {
+                let pose = people::gait(k, &bearing);
+                let drop = people::grounded(&people::smith_as(&pose, &build), w, w, c).1;
+                let r = people::tail_root_as(&pose, &build);
+                [r[0], r[1], r[2] - drop]
+            })
+            .collect();
         let obj = put(id, centre, 0.0)?;
         let mut locks = Vec::new();
         for k in 0..people::LOCKS.len() {
@@ -393,12 +413,13 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
     for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern", "grown-tuft"].iter().enumerate() {
         let _ = put(id, [22.0 + k as f32 * 42.0, 112.0 - (k % 2) as f32 * 6.0], k as f32);
     }
-    let mut scene = Scene::new(objects, [210.0, 130.0], None, susuki::effects::Effects::new(&assets.sprites));
+    let wide = if both { 290.0 } else { 210.0 };
+    let mut scene = Scene::new(objects, [wide, 130.0], None, susuki::effects::Effects::new(&assets.sprites));
     scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.45));
-    scene.lights.push(Light { pos: [105.0, 40.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 0.6 });
-    scene.focus = [105.0, 62.0];
+    scene.lights.push(Light { pos: [wide * 0.5, 40.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 0.6 });
+    scene.focus = [wide * 0.5, 52.0];
     let spacing = app::tilted(40.0).1;
-    Ok(Setup { play: Some(Box::new(Rings { walkers, t: 0.0, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+    Ok(Setup { play: Some(Box::new(Rings { walkers, t: 0.0, spacing, focus: [wide * 0.5, 52.0] })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 struct Walker {
@@ -415,6 +436,7 @@ struct Rings {
     walkers: Vec<Walker>,
     t: f32,
     spacing: f32,
+    focus: [f32; 2],
 }
 
 const BEARING_R: f32 = 24.0;
@@ -447,7 +469,7 @@ impl Play for Rings {
         true
     }
     fn focus(&self) -> [f32; 2] {
-        [105.0, 62.0]
+        self.focus
     }
 }
 
