@@ -380,13 +380,15 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
         Ok(objects.len() - 1)
     };
     let mut walkers = Vec::new();
-    for (id, centre, speed, fps, dir) in [("person-smith-sassy", [62.0, 64.0], 10.0, 8.0, 1.0), ("person-smith-timid", [148.0, 64.0], 20.0, 14.0, -1.0)] {
+    for (id, centre, speed, fps, dir, bearing) in [("person-smith-sassy", [62.0, 64.0], 10.0, 8.0, 1.0, people::SASSY), ("person-smith-timid", [148.0, 64.0], 20.0, 14.0, -1.0, people::TIMID)] {
+        // the tail's root in each frame of the gait
+        let roots: Vec<[f32; 3]> = (0..8).map(|k| people::tail_root_in(&people::gait(k, &bearing))).collect();
         let obj = put(id, centre, 0.0)?;
         let mut locks = Vec::new();
         for k in 0..people::LOCKS.len() {
             locks.push(put(&format!("person-lock-{k}"), centre, 0.0)?);
         }
-        walkers.push(Walker { obj, centre, speed, fps, dir, chain: Chain::new(locks, people::LOCK_GAP) });
+        walkers.push(Walker { obj, centre, speed, fps, dir, roots, chain: Chain::new(locks, people::LOCK_GAP) });
     }
     for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern", "grown-tuft"].iter().enumerate() {
         let _ = put(id, [22.0 + k as f32 * 42.0, 112.0 - (k % 2) as f32 * 6.0], k as f32);
@@ -405,6 +407,7 @@ struct Walker {
     speed: f32,
     fps: f32,
     dir: f32,
+    roots: Vec<[f32; 3]>,
     chain: Chain,
 }
 
@@ -430,11 +433,9 @@ impl Play for Rings {
             let step = std::f32::consts::FRAC_PI_4;
             o.turn = (susuki::scene::facing(dir) / step).round() * step;
             let (pos, turn) = (o.pos, o.turn);
-            let frame = ((self.t * w.fps).floor() as usize) % 8;
-            let bob = 0.7 * (frame as f32 / 8.0 * std::f32::consts::TAU).cos().abs() - 0.7;
-            let r = people::tail_root();
+            let r = w.roots[((self.t * w.fps).floor() as usize) % 8];
             let (sn, cs) = turn.sin_cos();
-            let root = [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2] + bob];
+            let root = [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2]];
             w.chain.step(scene, root, [sn, -cs], turn, self.spacing, dt);
         }
     }

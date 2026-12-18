@@ -276,7 +276,7 @@ pub struct Rigid {
 
 impl Rigid {
     const ID: Rigid = Rigid { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0; 3] };
-    fn apply(&self, p: V3) -> V3 {
+    pub fn apply(&self, p: V3) -> V3 {
         add(mv(&self.m, p), self.t)
     }
     fn then(&self, inner: &Rigid) -> Rigid {
@@ -313,6 +313,8 @@ pub struct Figure {
     /// The face for twice as fine a sheet.
     pub face2: Vec<(i32, i32, [u8; 3])>,
     pub head: V3,
+    /// How the head has moved from rest (carries the tail's root).
+    pub carry: Rigid,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -602,7 +604,7 @@ pub fn smith(pose: &Pose) -> Figure {
         .collect();
     let face = mood_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]], pose.mood);
     let face2 = anime_face2([[34, 84, 74], [56, 138, 104], [128, 204, 156]], [222, 120, 96]);
-    Figure { parts, face, face2, head: moves[HEAD].apply(new_head) }
+    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD] }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -741,6 +743,11 @@ pub const SLUNG: [f32; 3] = [-1.9, -0.6, 0.0];
 pub fn tail_root() -> V3 {
     [0.0, -8.3, 27.4]
 }
+
+/// The tail's root in `pose`: carried with the head (a hunch, a sway, a bounce, rising on tiptoe).
+pub fn tail_root_in(pose: &Pose) -> V3 {
+    smith(pose).carry.apply(tail_root())
+}
 pub const LOCKS: [f32; 5] = [3.0, 3.0, 2.6, 2.0, 1.2];
 /// Slices between one lock's middle and the next.
 pub const LOCK_GAP: f32 = 3.0;
@@ -751,6 +758,6 @@ pub fn lock(k: usize) -> Sheet {
     let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
     let h = (2.0 * r).ceil() as usize + 2;
     let c = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0] };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID };
     fig.sheet(w, h, c)
 }

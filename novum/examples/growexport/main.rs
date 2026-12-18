@@ -199,6 +199,8 @@ fn main() {
     }
     for k in 0..people::LOCKS.len() {
         person(&format!("lock-{k}"), &[people::lock(k)], 8, &[], &mut out);
+        // hung in the air: no ground blob (it would lie loose beside her; the sun's shadow map still catches it)
+        out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     }
     // twice as fine (Heph 2026-12-18: try 2x before deciding the world's pixel density)
     person("smith-2x", &[people::smith(&people::Pose::default()).sheet_at(60, 60, 72, 2)], 8, &glow, &mut out);

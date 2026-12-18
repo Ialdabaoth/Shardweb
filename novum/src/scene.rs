@@ -824,6 +824,9 @@ impl Scene {
     }
 }
 
+/// A def's shadow slice that means it casts no ground shadow.
+pub const NO_SHADOW: u32 = 1000;
+
 /// How far a flying object's shadow slides away, in px per px of altitude.
 const SHADOW_SLOPE: f32 = 0.3;
 /// How much of the top's sideways bend the ground shadow follows.
@@ -938,9 +941,10 @@ fn emit_object(def: &ObjectDef, o: &Object, t: f32, cam_angle: f32, opts: &Optio
         (0..layers).for_each(&mut slice);
     }
 
-    // ground shadow: the footprint slice, drawn flat and below everything
+    // ground shadow: the footprint slice, drawn flat and below everything (none for a def whose shadow slice is
+    // NO_SHADOW: a lock of hair or the like hung in the air, whose blob would lie loose on the ground)
     let sl = body.slices[(def.shadow_slice as usize).min(body.slices.len() - 1)];
-    if sl.w > 0 {
+    if sl.w > 0 && def.shadow_slice != NO_SHADOW {
         out.push(Instance {
             anchor: o.pos,
             part: [0.0, 0.0],
