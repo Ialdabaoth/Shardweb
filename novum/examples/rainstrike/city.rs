@@ -50,7 +50,7 @@ pub(crate) fn safe([x, y]: V) -> bool {
 }
 fn put(s: &mut Scene, a: &Assets, id: &str, pos: V, turn: f32) -> usize {
     let index = s.objects.len();
-    s.objects.push(Object {
+    s.objects.push(Object { tall: 1.0,
         def: a.def(id).unwrap(),
         pos,
         turn,

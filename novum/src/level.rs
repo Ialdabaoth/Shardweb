@@ -174,7 +174,7 @@ impl Level {
             }
             let def = *defs.get(e[0] as usize).ok_or_else(|| format!("object {n} of the level names id {}, there are {}", e[0], defs.len()))?;
             let at = |i: usize, usual: f32| e.get(i).copied().unwrap_or(usual);
-            objects.push(Object {
+            objects.push(Object { tall: 1.0,
                 def,
                 paint: (e[4].max(0.0) as usize) % assets.defs[def].paints.len().max(1),
                 pos: [e[1], e[2]],

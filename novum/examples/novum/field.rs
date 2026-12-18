@@ -65,7 +65,7 @@ pub fn build(assets: &Assets, seed: u64) -> Result<(Scene, Stage), String> {
     let mut objects: Vec<Object> = Vec::new();
     // `size`: how big it should be next to the object as drawn. It is not stretched: the nearest of the sizes the
     // exporter redrew it at is used, so its pixels are the size of everybody else's.
-    let thing = |def: usize, paint: usize, pos: [f32; 2], turn: f32, size: f32| Object {
+    let thing = |def: usize, paint: usize, pos: [f32; 2], turn: f32, size: f32| Object { tall: 1.0,
         def: assets.sized(def, size),
         paint: paint % assets.defs[def].paints.len(),
         pos,
@@ -264,6 +264,12 @@ pub fn build(assets: &Assets, seed: u64) -> Result<(Scene, Stage), String> {
         };
         STREAM.off(o.pos) > room
     });
+    // every small plant its own height, seeded by where it stands (0.75..1.25)
+    for o in &mut objects {
+        if matches!(assets.defs[o.def].of.as_str(), "grass" | "pampas" | "flowers" | "tuft" | "bush" | "fern" | "shroom") || assets.defs[o.def].of.starts_with("grown-") {
+            o.tall = crate::seeded_tall(o.pos);
+        }
+    }
     let mut scene = Scene::new(objects, world, None, Effects::new(&assets.sprites));
     scene.wind = Wind { dir: [1.0, 0.3], strength: 0.55, gust_len: 340.0, gust_speed: 130.0 };
 

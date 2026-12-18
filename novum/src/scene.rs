@@ -182,6 +182,9 @@ pub struct Object {
     /// Times its drawn size: 1 as painted. Anything else is drawn with every slice pixel that many screen px wide
     /// and the stack that many times as tall (slices are repeated to fill the gaps), and its solid part grows too.
     pub scale: f32,
+    /// Times its drawn height only (width as painted): 1 as painted. Plants placed by seed vary it a little so a
+    /// field of one kind is not all one height.
+    pub tall: f32,
 }
 
 /// A flat sprite: a character (or anything else drawn as one upright picture) standing at a point on the ground.
@@ -522,7 +525,7 @@ pub fn facing(dir: [f32; 2]) -> f32 {
 impl Scene {
     /// One object standing where the skill's viewer puts it, for comparing pictures.
     pub fn single(def: usize, pos: [f32; 2], turn: f32, time: f32) -> Scene {
-        let objects = vec![Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 }];
+        let objects = vec![Object { tall: 1.0, def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 }];
         Scene { time, ..Scene::new(objects, [0.0, 0.0], None, Effects::default()) }
     }
 
@@ -572,7 +575,7 @@ impl Scene {
         let mut objects = Vec::new();
         for j in 0..rows {
             for i in 0..cols {
-                objects.push(Object {
+                objects.push(Object { tall: 1.0,
                     def: car,
                     paint: rng.below(assets.defs[car].paints.len()),
                     pos: [(i as f32 + 0.4 + rng.f() * 0.2) * step[0], (j as f32 + 0.4 + rng.f() * 0.2) * step[1]],
@@ -588,7 +591,7 @@ impl Scene {
             }
         }
         let pusher_object = Some(objects.len());
-        objects.push(Object {
+        objects.push(Object { tall: 1.0,
             def: walker,
             paint: 0,
             pos: [0.0, 0.0],
@@ -624,7 +627,7 @@ impl Scene {
                 let (ox, oy) = (bx as f32 * pitch[0], by as f32 * pitch[1]);
                 for j in 0..3 {
                     for i in 0..4 {
-                        objects.push(Object {
+                        objects.push(Object { tall: 1.0,
                             def: apartment,
                             paint: rng.below(paints(apartment)),
                             pos: [ox + 30.0 + i as f32 * 44.0, oy + 30.0 + j as f32 * 44.0],
@@ -643,7 +646,7 @@ impl Scene {
                 for lane in 0..2 {
                     let dir = if lane == 0 { 1.0 } else { -1.0 };
                     for i in 0..4 {
-                        objects.push(Object {
+                        objects.push(Object { tall: 1.0,
                             def: car,
                             paint: rng.below(paints(car)),
                             pos: [ox + 20.0 + i as f32 * 68.0 + rng.f() * 14.0, oy + block[1] + 20.0 + lane as f32 * 32.0],
@@ -659,7 +662,7 @@ impl Scene {
                     }
                 }
                 for i in 0..3 {
-                    objects.push(Object {
+                    objects.push(Object { tall: 1.0,
                         def: car,
                         paint: rng.below(paints(car)),
                         pos: [ox + block[0] + 16.0, oy + 30.0 + i as f32 * 48.0 + rng.f() * 4.0],
@@ -674,7 +677,7 @@ impl Scene {
                     });
                 }
                 for i in 0..2 {
-                    objects.push(Object {
+                    objects.push(Object { tall: 1.0,
                         def: walker,
                         paint: rng.below(paints(walker)),
                         pos: [0.0, 0.0],
@@ -693,7 +696,7 @@ impl Scene {
         let fly = |rng: &mut Rng, def: usize, alt: f32, speed: f32, dirs: &[[f32; 2]]| {
             let d = dirs[rng.below(dirs.len())];
             let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
-            Object {
+            Object { tall: 1.0,
                 def,
                 paint: rng.below(paints(def)),
                 pos: [rng.f() * world[0], rng.f() * world[1]],
@@ -893,15 +896,16 @@ fn emit_object(def: &ObjectDef, o: &Object, t: f32, cam_angle: f32, opts: &Optio
     let (bc, bs) = (c / (scale * scale), s / (scale * scale));
     // Slices drawn more than a px apart (a scaled object, or a camera tilted low) would show gaps between them:
     // then a layer is drawn for every px of height, each showing the slice at that height.
-    let stretched = scaled || opts.spacing > 1.0;
+    let tall = if o.tall > 0.0 { o.tall } else { 1.0 };
+    let stretched = scaled || opts.spacing * tall > 1.0;
     let mut slice = |layer: i32| {
         // as drawn, a layer is a slice; stretched, a layer is one px of height
-        let (z, up) = if stretched { ((layer as f32 / (opts.spacing * scale)) as i32, layer as f32) } else { (layer, layer as f32 * opts.spacing) };
+        let (z, up) = if stretched { ((layer as f32 / (opts.spacing * scale * tall)) as i32, layer as f32) } else { (layer, layer as f32 * opts.spacing * tall) };
         let lift = round(up) + raise;
         let depth = (lift + 1.0 + z as f32 / 256.0) / DEPTH_RANGE;
         // the height the light pass, the sun's view and sight see is always in slices of the world (a layer of a
         // stretched stack is a px of lift, so it is turned back into slices), whatever the tilt
-        let height = if stretched { (round(layer as f32 / opts.spacing.max(0.25)) as i32 + 1 + alt_slices) as i16 } else { (z + 1 + alt_slices) as i16 };
+        let height = if stretched { (round(layer as f32 / opts.spacing.max(0.25)) as i32 + 1 + alt_slices) as i16 } else { (round(z as f32 * tall) as i32 + 1 + alt_slices) as i16 };
         if z < def.count as i32 {
             let sl = body.slices[z as usize];
             if sl.w > 0 {
@@ -934,7 +938,7 @@ fn emit_object(def: &ObjectDef, o: &Object, t: f32, cam_angle: f32, opts: &Optio
             }
         }
     };
-    let layers = if stretched { (top as f32 * opts.spacing * scale).ceil() as i32 } else { top };
+    let layers = if stretched { (top as f32 * opts.spacing * scale * tall).ceil() as i32 } else { top };
     if opts.top_first {
         (0..layers).rev().for_each(&mut slice);
     } else {

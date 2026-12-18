@@ -283,7 +283,7 @@ fn lightlab(assets: &Assets) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let mut put = |id: String, pos: [f32; 2]| -> Result<(), String> {
         let def = assets.def(&id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
-        objects.push(Object { def, paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(())
     };
     for (i, t) in trees.iter().enumerate() {
@@ -311,7 +311,7 @@ fn people_lineup(assets: &Assets) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<(), String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
-        objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(())
     };
     // PEOPLE_2X: the twice-as-fine Smith, everything placed twice as far apart (the 1x swordsman drawn twice as
@@ -345,7 +345,7 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<usize, String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
-        objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(objects.len() - 1)
     };
     let centre = [90.0, 64.0];
@@ -376,7 +376,7 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<usize, String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
-        objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(objects.len() - 1)
     };
     let mut walkers = Vec::new();
@@ -613,7 +613,7 @@ fn bug_meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     let counts = [14, 9, 40, if wa.is_empty() { 0 } else { 5 }];
     let bugs = insects::Insects::new(assets, &mut scene.objects, fl.clone(), wa.clone(), centre, counts, spacing);
     let walker_def = assets.def("swordsman-run").ok_or("no swordsman-run")?;
-    scene.objects.push(Object { def: walker_def, paint: 0, pos: centre, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    scene.objects.push(Object { tall: 1.0, def: walker_def, paint: 0, pos: centre, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
     let walker = scene.objects.len() - 1;
     // the stroll: in from the west, through the flowers, along by the water, out to the east
     let target = |list: &Vec<[f32; 2]>| list.iter().copied().min_by(|a, b| {
@@ -730,7 +730,7 @@ fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let mut put = |id: &str, pos: [f32; 2], paint: usize| -> Result<usize, String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
-        objects.push(Object { def, paint, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        objects.push(Object { tall: 1.0, def, paint, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(objects.len() - 1)
     };
     let n = cave::SIZE / cave::CHUNK;
@@ -790,7 +790,7 @@ fn big_cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run BIGCAVE={n} cargo run --release --example growexport"))?;
         // rock chunks stand as cut; caps and people turn as they like
         let turn = if id.starts_with("bigcave-") { 0.0 } else { (pos[0] * 1.7 + pos[1]) % 6.283 };
-        objects.push(Object { def, paint, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale });
+        objects.push(Object { tall: 1.0, def, paint, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale });
         Ok(objects.len() - 1)
     };
     let chunks = n.div_ceil(cave::CHUNK);
@@ -933,6 +933,16 @@ fn big_cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
     Ok(Setup { play: Some(Box::new(walk)), scale: 3.0, tilt, ..Setup::new(scene) })
 }
 
+/// A small plant's height, times as drawn: seeded by where it stands, 0.75..1.25 (Heph 2026-12-18), so a field of
+/// one kind is not all one height. The same place always gives the same plant.
+pub fn seeded_tall(p: [f32; 2]) -> f32 {
+    let mut h = (p[0].to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (p[1].to_bits() as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    h ^= h >> 31;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 29;
+    0.75 + 0.5 * ((h >> 11) as f32 / (1u64 << 53) as f32)
+}
+
 /// A real shard from genesis (examples/genesis --export 7, then growexport): its ground in chunks, its trees and
 /// plants where the cover says, a few people for scale. No game: the camera stands at the middle (move it with
 /// --look X,Y; --size for the whole island).
@@ -945,7 +955,7 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let mut put = |id: &str, pos: [f32; 2], alt: f32, turn: f32, scale: f32| -> Result<(), String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
-        objects.push(Object { def, paint: 0, pos, turn, alt, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn, alt, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
         Ok(())
     };
     let (cols, rows) = ((world[0] as usize).div_ceil(land::CHUNK), (world[1] as usize).div_ceil(land::CHUNK));
@@ -968,9 +978,6 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
         *kinds.entry(id).or_insert(0) += 1;
         put(id, t.pos, l.stand(t.pos[0], t.pos[1]) * spacing, (i as f32 * 2.399) % 6.283, o_scale)?;
     }
-    for (i, (id, p)) in eco.herbs.iter().enumerate() {
-        put(id, *p, l.stand(p[0], p[1]) * spacing, (i as f32 * 2.399) % 6.283, 1.0)?;
-    }
     println!("ecology {years} years: {} trees ({} took, {} died): {kinds:?}; {} small plants, {} grass tufts", eco.trees.len(), eco.born, eco.died, eco.herbs.len(), eco.sward.len());
     // people for scale, round the middle
     let mid = [world[0] * 0.5, world[1] * 0.5];
@@ -980,9 +987,13 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
             put("swordsman-idle", p, l.stand(p[0], p[1]) * spacing, 0.0, 1.0)?;
         }
     }
+    for (i, (id, p)) in eco.herbs.iter().enumerate() {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { tall: seeded_tall(*p), def, paint: 0, pos: *p, turn: (i as f32 * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+    }
     if let Some(def) = assets.def("tuft") {
         for (paint, p, turn, scale) in &eco.sward {
-            objects.push(Object { def, paint: *paint, pos: *p, turn: *turn, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: *scale });
+            objects.push(Object { tall: seeded_tall(*p), def, paint: *paint, pos: *p, turn: *turn, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: *scale });
         }
     }
     println!("shard {}: {:.0} x {:.0} px, balance {:?}", l.seed, world[0], world[1], l.balance);
@@ -1008,7 +1019,7 @@ fn timelapse(assets: &Assets, args: &Args) -> Result<Setup, String> {
         for cx in 0..cols {
             if let Some(def) = assets.def(&format!("shard-{cx}-{cy}")) {
                 let c = land::CHUNK as f32;
-                objects.push(Object { def, paint: 0, pos: [cx as f32 * c + c * 0.5, cy as f32 * c + c * 0.5], turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+                objects.push(Object { tall: 1.0, def, paint: 0, pos: [cx as f32 * c + c * 0.5, cy as f32 * c + c * 0.5], turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
             }
         }
     }
@@ -1045,16 +1056,16 @@ impl Timelapse {
         for t in self.forest.trees.iter().filter(|t| t.height > 0.1) {
             let Some(def) = assets.def(ecology::TREES[t.kind].id) else { continue };
             let scale = ((0.35 + 0.65 * t.height) * 8.0).round() / 8.0;
-            scene.objects.push(Object { def, paint: 0, pos: t.pos, turn: (t.id as f32 * 2.399) % 6.283, alt: l.stand(t.pos[0], t.pos[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
+            scene.objects.push(Object { tall: 1.0, def, paint: 0, pos: t.pos, turn: (t.id as f32 * 2.399) % 6.283, alt: l.stand(t.pos[0], t.pos[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
         }
         if let Some(def) = assets.def("tuft") {
             for (paint, p, turn, scale) in self.forest.sward() {
-                scene.objects.push(Object { def, paint, pos: p, turn, alt: l.stand(p[0], p[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
+                scene.objects.push(Object { tall: seeded_tall(p), def, paint, pos: p, turn, alt: l.stand(p[0], p[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale });
             }
         }
         for (i, (id, p)) in self.forest.herbs().into_iter().enumerate() {
             let Some(def) = assets.def(id) else { continue };
-            scene.objects.push(Object { def, paint: 0, pos: p, turn: ((p[0] * 7.0 + p[1] * 13.0 + i as f32 * 0.0) * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+            scene.objects.push(Object { tall: seeded_tall(p), def, paint: 0, pos: p, turn: ((p[0] * 7.0 + p[1] * 13.0 + i as f32 * 0.0) * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * self.spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
         }
         scene.regrid();
     }

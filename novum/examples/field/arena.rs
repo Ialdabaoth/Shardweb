@@ -26,7 +26,7 @@ pub fn build(assets: &Assets, seed: u64) -> Result<(Scene, Arena), String> {
     let put = |objects: &mut Vec<Object>, rng: &mut Rng, id: &str, at: [f32; 2], turn: f32, solid: bool| -> bool {
         let Some(def) = assets.def(id) else { return false };
         let d = &assets.defs[def];
-        objects.push(Object {
+        objects.push(Object { tall: 1.0,
             def,
             paint: rng.below(d.paints.len()),
             pos: [c[0] + at[0], c[1] + at[1]],

@@ -37,7 +37,7 @@ pub fn build(assets: &Assets, seed: u64) -> Result<(Scene, World, Vec<usize>), S
     let (shrine, fence, out) = (find("shrine")?, find("fence")?, find("lantern-out")?);
     let mut rng = Rng(seed.max(1));
     let meadow = Meadow { yard: YARD, yard_r: 95.0, swing: 70.0, swing_len: 800.0, half: 12.0, stream: None };
-    let thing = |def: usize, paint: usize, pos: [f32; 2], turn: f32, size: f32| Object {
+    let thing = |def: usize, paint: usize, pos: [f32; 2], turn: f32, size: f32| Object { tall: 1.0,
         def: assets.sized(def, size),
         paint: paint % assets.defs[def].paints.len(),
         pos,

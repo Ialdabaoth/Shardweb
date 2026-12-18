@@ -430,7 +430,7 @@ impl Game {
         let body = stack(&["idle"]).map(|idle| {
             let or = |names: &[&str]| stack(names).unwrap_or(idle);
             let defs = [idle, or(&["run"]), or(&["slash"]), or(&["dash", "run"]), or(&["hurt"]), or(&["die", "hurt"])];
-            scene.objects.push(Object { def: idle, paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+            scene.objects.push(Object { tall: 1.0, def: idle, paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: None, flash: 0.0, solid: None, scale: 1.0 });
             // frames and frames a second of each, to stop the ones that play once on their last frame
             let lens = defs.map(|d| (assets.defs[d].paints[0].frames.len(), assets.defs[d].fps.max(0.01)));
             (scene.objects.len() - 1, defs, lens)

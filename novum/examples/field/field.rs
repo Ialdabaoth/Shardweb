@@ -61,7 +61,7 @@ pub fn build(assets: &Assets, seed: u64) -> Result<(Scene, Stage), String> {
     let mut objects: Vec<Object> = Vec::new();
     // `size`: how big it should be next to the object as drawn. It is not stretched: the nearest of the sizes the
     // exporter redrew it at is used, so its pixels are the size of everybody else's.
-    let thing = |def: usize, paint: usize, pos: [f32; 2], turn: f32, size: f32| Object {
+    let thing = |def: usize, paint: usize, pos: [f32; 2], turn: f32, size: f32| Object { tall: 1.0,
         def: assets.sized(def, size),
         paint: paint % assets.defs[def].paints.len(),
         pos,

@@ -64,7 +64,7 @@ impl Game {
         let pos = world.push_out(START, RADIUS, BODY);
         let body = scene.objects.len();
         // Motion::Free: the game moves it every frame
-        scene.objects.push(Object { def: looks[0], paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: None, flash: 0.0, solid: None, scale: 1.0 });
+        scene.objects.push(Object { tall: 1.0, def: looks[0], paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: None, flash: 0.0, solid: None, scale: 1.0 });
         let lanterns = LANTERNS.iter().zip(places).map(|(l, object)| Lantern { pos: l.0, object, lit: None }).collect();
         let spark = assets.sprites.sheet("spark");
         let game = Game { world, pos, facing: [0.0, -1.0], walking: false, lanterns, clock, end: None, over: 0.0, hold_day, body, looks, burning, spark };
