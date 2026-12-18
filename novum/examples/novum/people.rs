@@ -160,6 +160,15 @@ impl Shape {
         }
     }
 
+    /// About where the shape is.
+    fn middle(&self) -> V3 {
+        match self {
+            Shape::Ell(c, _) | Shape::Boxy(c, _, _) => *c,
+            Shape::Tube(a, b, _, _) => mul(add(*a, *b), 0.5),
+            Shape::Cut(a, _) | Shape::And(a, _) | Shape::Moved(a, _) => a.middle(),
+        }
+    }
+
     fn d(&self, p: V3) -> f32 {
         match self {
             Shape::Ell(c, r) => {
@@ -205,12 +214,18 @@ pub const THIGH_L: usize = 10;
 pub const SHIN_L: usize = 11;
 pub const FOOT_L: usize = 12;
 pub const TOOL: usize = 13;
-pub const BONES: usize = 14;
+/// The upper spine: the ribs, shoulders and neck turn on it above the waist (`TORSO` is the waist), so a body
+/// can arch or curl and not only tip like a plank.
+pub const CHEST: usize = 14;
+pub const BONES: usize = 15;
 /// Each bone's parent (the pelvis has none), in an order where a parent comes before its children.
-const PARENT: [usize; BONES] = [usize::MAX, PELVIS, TORSO, TORSO, UPPER_R, TORSO, UPPER_L, PELVIS, THIGH_R, SHIN_R, PELVIS, THIGH_L, SHIN_L, LOWER_R];
+const PARENT: [usize; BONES] = [usize::MAX, PELVIS, CHEST, CHEST, UPPER_R, CHEST, UPPER_L, PELVIS, THIGH_R, SHIN_R, PELVIS, THIGH_L, SHIN_L, LOWER_R, TORSO];
+/// The bones with every parent before its children.
+const ORDER: [usize; BONES] = [PELVIS, TORSO, CHEST, HEAD, UPPER_R, LOWER_R, UPPER_L, LOWER_L, THIGH_R, SHIN_R, FOOT_R, THIGH_L, SHIN_L, FOOT_L, TOOL];
 
 /// A pose: each bone's turn about its pivot, as (pitch: about x, + swings a hanging limb forward; roll: about y,
-/// + tips toward +x; yaw: about z, + turns toward the right hand), and the whole body's shift. `tool_on`: the
+/// + tips toward +x; for an arm or a leg it is the spread instead: + carries the limb out toward +x, the right
+/// side, - toward the left, whichever way it is pitched; yaw: about z, + turns toward the right hand), and the whole body's shift. `tool_on`: the
 /// tool rides this bone (the right hand by default; the torso for slung on the back).
 #[derive(Clone, Copy)]
 pub struct Pose {
@@ -286,9 +301,20 @@ impl Rigid {
 /// Where every bone is carried to in `pose`, given the bones' pivots at rest.
 fn bone_moves(pose: &Pose, pivots: &[V3; BONES]) -> [Rigid; BONES] {
     let mut out = [Rigid::ID; BONES];
-    for b in 0..BONES {
-        let local = Rigid::about(pivots[b], pose.turn[b]);
-        let parent = if b == TOOL { pose.tool_on } else { PARENT[b] };
+    for b in ORDER {
+        // A limb is spread sideways first and then swung forward or back, so a spread arm or leg stays out to
+        // its own side however high it is lifted. (Before 2026-12-18 it was pitched first and then rolled the
+        // other way: a hanging limb "spread" inward, and every wide stance stood with its thighs crossed. The
+        // skeleton pictures Heph asked for showed it.)
+        let limb = matches!(b, UPPER_R | LOWER_R | UPPER_L | LOWER_L | THIGH_R | SHIN_R | FOOT_R | THIGH_L | SHIN_L | FOOT_L);
+        let local = if limb {
+            let t = pose.turn[b];
+            let m = mmul(&rot([0.0, 0.0, t[2]]), &mmul(&rot([t[0], 0.0, 0.0]), &rot([0.0, -t[1], 0.0])));
+            Rigid { m, t: sub(pivots[b], mv(&m, pivots[b])) }
+        } else {
+            Rigid::about(pivots[b], pose.turn[b])
+        };
+        let parent = if b == TOOL { if pose.tool_on == TORSO { CHEST } else { pose.tool_on } } else { PARENT[b] };
         out[b] = if parent == usize::MAX { Rigid { m: Rigid::ID.m, t: pose.shift }.then(&local) } else { out[parent].then(&local) };
     }
     out
@@ -312,6 +338,8 @@ pub struct Figure {
     pub marks: [V3; 2],
     /// Where the right and left feet are.
     pub feet: [V3; 2],
+    /// The skeleton as posed, bone by bone (from, to), for looking at a pose without its flesh.
+    pub bones: Vec<(V3, V3)>,
     pub pal: Pal,
 }
 
@@ -723,7 +751,7 @@ pub fn eagle(k: usize) -> Figure {
         p.push(tube(add(c, [sx * 4.4, -0.2, 0.3 + flap]), add(c, [sx * 7.6, -1.0, 0.3 + flap * 1.9]), 1.3, 0.6, Mat::Hair));
     }
     p.push(ell(c, [1.7, 3.0, 1.5], Mat::Hair));
-    Figure { parts: p, face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
+    Figure { parts: p, face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
 }
 
 /// A person: `look` on the shared body and rig, in `pose`, at `build`.
@@ -1178,7 +1206,14 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     let grow = 1.3;
     let squash = |v: V3| [v[0] * build.xy, v[1] * build.xy, v[2] * build.z];
     let pose = &Pose { shift: mul(pose.shift, build.shift), ..*pose };
+    // what sits above the waist rides the chest
+    for (q, bone) in p.iter().zip(bones.iter_mut()) {
+        if *bone == TORSO && q.shape.middle()[2] > 15.6 {
+            *bone = CHEST;
+        }
+    }
     let mut pivots = [[0.0f32; 3]; BONES];
+    pivots[CHEST] = squash([0.0, 0.0, 16.0]);
     pivots[PELVIS] = squash([0.0, 0.0, 11.9]);
     pivots[TORSO] = squash([0.0, 0.0, 13.0]);
     pivots[HEAD] = squash([0.0, 0.2, 20.0]);
@@ -1235,7 +1270,16 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
     }
     let face2 = anime_face2(look.iris, [222, 120, 96]);
-    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal }
+    let j = |b: usize| moves[b].apply(pivots[b]);
+    let (hand_r, hand_l) = (moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand)));
+    let (toe_r, toe_l) = (moves[FOOT_R].apply(squash([2.4, 2.6, 0.6])), moves[FOOT_L].apply(squash([-2.4, 2.6, 0.6])));
+    let crown = moves[HEAD].apply(add(new_head, [0.0, 0.0, 5.0]));
+    let skeleton = vec![
+        (j(PELVIS), j(CHEST)), (j(CHEST), j(HEAD)), (j(HEAD), crown), (j(UPPER_L), j(UPPER_R)), (j(THIGH_L), j(THIGH_R)),
+        (j(UPPER_R), j(LOWER_R)), (j(LOWER_R), hand_r), (j(UPPER_L), j(LOWER_L)), (j(LOWER_L), hand_l),
+        (j(THIGH_R), j(SHIN_R)), (j(SHIN_R), j(FOOT_R)), (j(FOOT_R), toe_r), (j(THIGH_L), j(SHIN_L)), (j(SHIN_L), j(FOOT_L)), (j(FOOT_L), toe_l),
+    ];
+    Figure { parts, face, face2, bones: skeleton, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -1602,7 +1646,8 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[FOOT_L] = [bend - 0.95 * up, wide * 0.55, -0.3 - wide * 0.6];
             p.shift = [1.4 * b, 0.0, 0.0];
             p.turn[PELVIS] = [0.0, 0.14 * b, 0.3 * b];
-            p.turn[TORSO] = [0.2 * up - 0.16, -0.18 * b, -0.35 * late];
+            p.turn[TORSO] = [0.1 * up - 0.12, -0.14 * b, -0.2 * late];
+            p.turn[CHEST] = [0.22 * up - 0.06, -0.12 * late, -0.3 * later];
             p.turn[HEAD] = [0.05 + 0.2 * up, -0.16 * late, 0.35 * later];
             // (the arms pass out through the side on the way up and down, like wings)
             let out = (arm * std::f32::consts::PI).sin();
@@ -1724,7 +1769,7 @@ pub fn monk_kata(k: usize) -> Pose {
         shift: [0.0, -0.5, 0.0],
         ..set(&[
             (THIGH_R, [1.1, 0.6, 0.0]), (THIGH_L, [1.1, -0.6, 0.0]), (SHIN_R, [-2.2, -0.25, 0.0]), (SHIN_L, [-2.2, 0.25, 0.0]),
-            (FOOT_R, [0.6, 0.0, 0.5]), (FOOT_L, [0.6, 0.0, -0.5]), (PELVIS, [0.0, 0.0, 0.6]), (TORSO, [-0.5, 0.0, 0.8]), (HEAD, [0.3, 0.0, -0.7]),
+            (FOOT_R, [0.6, 0.0, 0.5]), (FOOT_L, [0.6, 0.0, -0.5]), (PELVIS, [0.0, 0.0, 0.6]), (TORSO, [-0.3, 0.0, 0.4]), (CHEST, [-0.35, 0.0, 0.5]), (HEAD, [0.4, 0.0, -0.7]),
             (UPPER_R, [0.9, -0.7, 0.0]), (LOWER_R, [1.3, 0.0, 0.8]), (UPPER_L, [0.9, 0.7, 0.0]), (LOWER_L, [1.3, 0.0, -0.8]),
         ])
     };
@@ -1732,7 +1777,7 @@ pub fn monk_kata(k: usize) -> Pose {
     let split = |open: f32| {
         set(&[
             (THIGH_R, [0.1, 1.5, 0.0]), (THIGH_L, [0.1, -1.45, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]), (FOOT_L, [-0.8, 0.0, 0.0]),
-            (TORSO, [0.22, 0.0, 0.0]), (HEAD, [0.3, 0.0, 0.0]),
+            (TORSO, [0.1, 0.0, 0.0]), (CHEST, [0.3, 0.0, 0.0]), (HEAD, [0.2, 0.0, 0.0]),
             (UPPER_R, [2.6 - 2.3 * open, 0.45 + 0.95 * open, 0.0]), (LOWER_R, [0.6 - 0.5 * open, 0.0, 0.0]),
             (UPPER_L, [2.6 - 2.3 * open, -0.45 - 0.95 * open, 0.0]), (LOWER_L, [0.6 - 0.5 * open, 0.0, 0.0]),
         ])
@@ -1744,17 +1789,19 @@ pub fn monk_kata(k: usize) -> Pose {
         ..set(&[
             (THIGH_L, [1.05, -0.3, 0.0]), (SHIN_L, [-1.2, 0.1, 0.0]), (FOOT_L, [0.15, 0.0, -0.3]),
             (THIGH_R, [-0.8, 0.3, 0.0]), (SHIN_R, [-0.1, 0.0, 0.0]), (FOOT_R, [0.65, 0.0, 0.5]),
-            (PELVIS, [0.0, 0.0, -0.3]), (TORSO, [-0.4 - 0.12 * hit, 0.0, -0.45]), (HEAD, [0.35, 0.0, 0.5]),
+            (PELVIS, [0.0, 0.0, -0.3]), (TORSO, [-0.3 - 0.12 * hit, 0.0, -0.2]), (CHEST, [-0.12, 0.0, -0.35]), (HEAD, [0.35, 0.0, 0.5]),
             (UPPER_R, [1.5, 0.0, 0.0]), (LOWER_R, [0.0, 0.0, 0.0]), (UPPER_L, [-1.1, -0.35, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]),
         ])
     };
     // bent over backwards from the knees and the waist; `w` wheels the arms through the hold
     let lean = |w: f32| Pose {
-        shift: [0.0, 2.4, 0.0],
+        // (the knees drive forward and the hips with them; the waist goes back and the chest arches further
+        // back over it, the head let fall: a bow drawn from knee to crown, not a plank tipped over)
+        shift: [0.0, 3.6, 0.0],
         ..set(&[
-            (THIGH_R, [0.75, 0.4, 0.0]), (THIGH_L, [0.75, -0.4, 0.0]), (SHIN_R, [-1.5, -0.18, 0.0]), (SHIN_L, [-1.5, 0.18, 0.0]),
-            (FOOT_R, [0.75, -0.22, 0.4]), (FOOT_L, [0.75, 0.22, -0.4]), (TORSO, [1.25, 0.0, 0.0]), (HEAD, [-0.45, 0.0, 0.0]),
-            (UPPER_R, [-0.4 + 1.1 * w, 1.25, 0.0]), (LOWER_R, [0.3, 0.0, 0.0]), (UPPER_L, [0.7 - 1.1 * w, -1.25, 0.0]), (LOWER_L, [0.3, 0.0, 0.0]),
+            (THIGH_R, [1.15, 0.38, 0.0]), (THIGH_L, [1.15, -0.38, 0.0]), (SHIN_R, [-2.05, -0.15, 0.0]), (SHIN_L, [-2.05, 0.15, 0.0]),
+            (FOOT_R, [0.9, 0.2, 0.4]), (FOOT_L, [0.9, -0.2, -0.4]), (TORSO, [0.8, 0.0, 0.0]), (CHEST, [0.75, 0.0, 0.0]), (HEAD, [0.25, 0.0, 0.0]),
+            (UPPER_R, [-0.6 + 1.6 * w, 1.2, 0.0]), (LOWER_R, [0.3, 0.0, 0.0]), (UPPER_L, [1.0 - 1.6 * w, -1.2, 0.0]), (LOWER_L, [0.3, 0.0, 0.0]),
         ])
     };
     // the kick: the knee snatched up tight (the chamber), then the leg thrown straight up past her head, on
@@ -1767,12 +1814,12 @@ pub fn monk_kata(k: usize) -> Pose {
     ]);
     let high = set(&[
         (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.95, 0.0, 0.0]), (THIGH_R, [2.75, 0.12, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
-        (TORSO, [0.5, 0.0, 0.0]), (HEAD, [-0.15, 0.0, 0.0]),
+        (TORSO, [0.3, 0.0, 0.0]), (CHEST, [0.35, 0.0, 0.0]), (HEAD, [-0.15, 0.0, 0.0]),
         (UPPER_L, [1.3, -0.25, 0.0]), (LOWER_L, [0.2, 0.0, 0.0]), (UPPER_R, [0.2, 1.35, 0.0]), (LOWER_R, [0.15, 0.0, 0.0]),
     ]);
     let arabesque = set(&[
         (THIGH_L, [0.25, 0.05, 0.0]), (SHIN_L, [-0.1, 0.0, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [-1.2, 0.15, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
-        (TORSO, [-0.55, 0.0, 0.0]), (HEAD, [0.5, 0.0, 0.0]),
+        (TORSO, [-0.75, 0.0, 0.0]), (CHEST, [0.45, 0.0, 0.0]), (HEAD, [0.4, 0.0, 0.0]),
         (UPPER_L, [1.9, -0.2, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]), (UPPER_R, [-0.9, 0.6, 0.0]), (LOWER_R, [0.1, 0.0, 0.0]),
     ]);
     // (frame, pose): held between equal neighbours, eased between different ones; strikes arrive fast
@@ -1838,7 +1885,7 @@ pub const LINK_GAP: f32 = 2.6;
 pub fn link(braid: bool, k: usize) -> Sheet {
     let (r, mat) = if braid { (BRAID[k], if k == BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair }) } else { (SASH[k], Mat::Shirt) };
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], pal: MONK.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: MONK.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -1923,7 +1970,7 @@ pub fn bless_link(k: usize) -> Sheet {
     let r = BLESS_BRAID[k];
     let w = (2.0 * r).ceil() as usize + 2;
     let mat = if k == BLESS_BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair };
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], pal: WHITE_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: WHITE_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2061,7 +2108,7 @@ pub const MAGE_LOCK: [f32; 7] = [2.6, 2.5, 2.4, 2.2, 2.0, 1.7, 1.3];
 pub fn mage_lock(k: usize) -> Sheet {
     let r = MAGE_LOCK[k];
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], pal: BLACK_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: BLACK_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2264,6 +2311,6 @@ pub fn lock(k: usize) -> Sheet {
     let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
     let h = (2.0 * r).ceil() as usize + 2;
     let c = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], pal: SMITH.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: SMITH.pal };
     fig.sheet(w, h, c)
 }

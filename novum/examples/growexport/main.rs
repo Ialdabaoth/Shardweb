@@ -387,6 +387,28 @@ fn novum_hash(a: i32, b: i32) -> f32 {
 }
 
 fn main() {
+    // SKELETON=who:a,b,c prints a skeleton (from, to per bone) for those frames and stops. who: monk-kata,
+    // red-kata, mage-cast, bless-cast, or a class name for its idle (fighter, thief, white-mage, black-mage,
+    // green-mage, smith, monk, sage, red-mage, bard)
+    if let Ok(v) = std::env::var("SKELETON") {
+        let (who, list) = v.split_once(':').unwrap_or(("monk-kata", &v));
+        let classes = [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)];
+        for k in list.split(',').filter_map(|x| x.parse::<usize>().ok()) {
+            let (look, pose) = match who {
+                "monk-kata" => (people::MONK, people::monk_kata(k)),
+                "red-kata" => (people::RED_MAGE, people::red_kata(k)),
+                "mage-cast" => (people::BLACK_MAGE, people::cast_kata(k, true)),
+                "bless-cast" => (people::WHITE_MAGE, people::bless_kata(k)),
+                _ => (classes.iter().find(|c| c.0 == who).expect("no such class").1, people::stance(if who == "smith" { "smith2" } else { who }, k)),
+            };
+            let fig = people::person(&look, &pose, &people::MID);
+            println!("frame {k}");
+            for (a, b) in &fig.bones {
+                println!("{:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", a[0], a[1], a[2], b[0], b[1], b[2]);
+            }
+        }
+        return;
+    }
     let mut out = Vec::new();
     for (n, sp) in species().iter().enumerate() {
         let mut g = Grove::new([64, 64, 56], 2.0);
