@@ -596,6 +596,8 @@ pub enum Hair {
     Straight(f32),
     /// Two braids from behind the ears, this long.
     Braids(f32),
+    /// Two braids tied high on the head with a ribbon each (twin tails), this long.
+    HighBraids(f32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -679,6 +681,8 @@ pub const MIKO_RED: Ramp = [[92, 18, 36], [156, 30, 44], [208, 52, 52], [240, 10
 pub const ROBE_BLACK: Ramp = [[16, 12, 26], [34, 28, 50], [58, 48, 80], [92, 80, 120]];
 pub const FOREST: Ramp = [[22, 52, 40], [40, 88, 56], [72, 128, 72], [124, 172, 96]];
 pub const STRAWBERRY: Ramp = [[150, 70, 60], [214, 118, 90], [244, 170, 130], [255, 214, 180]];
+/// The Monk's hair ribbons (she carries no wood, so they are painted from that slot).
+pub const RIBBON: Ramp = [[110, 20, 36], [176, 34, 48], [222, 62, 66], [250, 130, 120]];
 pub const SAFFRON: Ramp = [[140, 70, 20], [210, 130, 30], [244, 184, 60], [255, 226, 130]];
 pub const SILK_PINK: Ramp = [[150, 90, 120], [214, 150, 176], [244, 196, 214], [255, 232, 240]];
 pub const BROWN: Ramp = [[60, 36, 28], [102, 64, 40], [146, 98, 58], [190, 142, 92]];
@@ -718,8 +722,8 @@ pub const GREEN_MAGE: Look = Look {
     iris: GREEN_EYES, hair: Hair::Straight(19.0), outfit: Outfit::Leathers, tool: Tool::Bow, goggles: false, glasses: false, mask: false, hat: Hat::None,
 };
 pub const MONK: Look = Look {
-    pal: Pal { skin: SKIN, hair: STRAWBERRY, top: SAFFRON, over: SILK_PINK, legs: SILK_PINK, boots: SAFFRON, trim: GOLD, metal: GOLD, wood: WOOD },
-    iris: ROSE_EYES, hair: Hair::Braids(23.0), outfit: Outfit::Silk, tool: Tool::None, goggles: false, glasses: false, mask: false, hat: Hat::None,
+    pal: Pal { skin: SKIN, hair: STRAWBERRY, top: SAFFRON, over: SILK_PINK, legs: SILK_PINK, boots: SAFFRON, trim: GOLD, metal: GOLD, wood: RIBBON },
+    iris: ROSE_EYES, hair: Hair::HighBraids(23.0), outfit: Outfit::Silk, tool: Tool::None, goggles: false, glasses: false, mask: false, hat: Hat::None,
 };
 pub const BARD: Look = Look {
     pal: Pal { skin: SKIN, hair: BROWN, top: ROSE, over: FOREST, legs: CREAM, boots: DARK_LEATHER, trim: GOLD, metal: STEEL, wood: WOOD },
@@ -868,6 +872,32 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
                     p.push(ell([sx * 5.7, head[1] - 1.0, head[2] - 2.0 - len], [0.8, 0.8, 0.7], Mat::Bronze));
                     p.push(ell([sx * 5.7, head[1] - 1.0, head[2] - 3.2 - len], [0.7, 0.7, 0.9], Mat::Hair));
                 }
+            }
+        }
+        Hair::HighBraids(_) => {}
+    }
+    if let Hair::HighBraids(len) = look.hair {
+        // Heph 2026-12-18: "her braids need to feel more connected to her head, maybe a hairpiece/tie/ribbon at
+        // the root of each one"; "try high braids". Twin tails: a knot of hair high on each side of the crown,
+        // bound with a red ribbon whose bow stands up and whose ends hang; the braid falls from the knot.
+        for sx in [-1.0f32, 1.0] {
+            let knot = [sx * 4.5, head[1] - 1.4, head[2] + 3.5];
+            p.push(ell(knot, [1.9, 1.8, 1.7], Mat::Hair));
+            let tie = add(knot, [sx * 1.2, -0.1, -0.5]);
+            p.push(ell(tie, [1.5, 1.6, 1.0], Mat::Wood));
+            // the bow's two loops, and its two ends
+            p.push(ell(add(tie, [sx * 0.2, 1.3, 1.2]), [0.9, 1.1, 1.0], Mat::Wood));
+            p.push(ell(add(tie, [sx * 0.2, -1.4, 1.2]), [0.9, 1.1, 1.0], Mat::Wood));
+            p.push(tube(add(tie, [sx * 0.6, -0.9, -0.3]), add(tie, [sx * 1.5, -1.9, -3.4]), 0.6, 0.35, Mat::Wood));
+            let n = (len / 1.5) as usize;
+            for k in 0..if pose.tail { n } else { 1 } {
+                let t = k as f32 / n as f32;
+                let c = [sx * (6.3 + 0.3 * t), head[1] - 1.5 + 0.4 * t, head[2] + 1.6 - (len + 5.0) * t];
+                p.push(ell(c, [1.25 - 0.35 * t + if k % 2 == 0 { 0.2 } else { 0.0 }, 1.2 - 0.3 * t, 1.0], Mat::Hair));
+            }
+            if pose.tail {
+                p.push(ell([sx * 6.6, head[1] - 1.1, head[2] - 3.4 - len], [0.8, 0.8, 0.7], Mat::Bronze));
+                p.push(ell([sx * 6.6, head[1] - 1.1, head[2] - 4.6 - len], [0.7, 0.7, 0.9], Mat::Hair));
             }
         }
     }
@@ -1667,12 +1697,19 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[TORSO] = [0.1 * up - 0.12, -0.14 * b, -0.2 * late];
             p.turn[CHEST] = [0.22 * up - 0.06, -0.12 * late, -0.3 * later];
             p.turn[HEAD] = [0.05 + 0.2 * up, -0.16 * late, 0.35 * later];
-            // (the arms pass out through the side on the way up and down, like wings)
+            // The arms are kung fu, the legs are ballet (Heph 2026-12-18: "Monk's arms feel weirdly nonmartial"
+            // of the old port de bras to a rounded fifth). Low, in the horse stance: the left palm out before
+            // her chin on a bent elbow, the right fist chambered at her ribs, elbow back. As she floats up the
+            // hands change in one crisp beat, held at each end: "white crane spreads its wings", the right
+            // rising out past her side to a bent block above her brow while the left palm presses down by
+            // her hip; and as she sinks the high hand cuts back down and the fist is drawn home.
+            let e = |u: f32| u * u * (3.0 - 2.0 * u);
+            let arm = e(e(arm));
             let out = (arm * std::f32::consts::PI).sin();
-            p.turn[UPPER_L] = [1.25 + 1.3 * arm, -0.2 - 0.3 * arm - 0.75 * out, 0.0];
-            p.turn[LOWER_L] = [0.45 + 0.15 * arm, 0.0, -0.3];
-            p.turn[UPPER_R] = [-0.45 + 3.0 * arm, 0.45 + 0.05 * arm + 0.75 * out, 0.0];
-            p.turn[LOWER_R] = [1.5 - 0.9 * arm, 0.0, 0.3 * arm];
+            p.turn[UPPER_L] = [1.15 - 0.8 * arm, -0.15 - 0.45 * arm - 0.2 * out, 0.0];
+            p.turn[LOWER_L] = [0.75 - 0.3 * arm + 0.5 * out, 0.0, -0.2];
+            p.turn[UPPER_R] = [-0.85 + 3.0 * arm, 0.2 + 0.1 * arm + 0.55 * out, 0.0];
+            p.turn[LOWER_R] = [1.95 - 1.0 * arm, 0.0, 0.5 * arm];
         }
         // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
         "thief" => {
@@ -1819,7 +1856,8 @@ pub fn monk_kata(k: usize) -> Pose {
     let prep = set(&[
         (THIGH_R, [0.0, 0.12, 0.0]), (THIGH_L, [0.0, -0.12, 0.0]), (FOOT_R, [-0.95, 0.0, 0.3]), (FOOT_L, [-0.95, 0.0, -0.3]),
         (TORSO, [0.18, 0.0, 0.0]), (HEAD, [0.25, 0.0, 0.0]),
-        (UPPER_R, [0.25, 1.0, 0.0]), (LOWER_R, [0.25, 0.0, 0.0]), (UPPER_L, [0.25, -1.0, 0.0]), (LOWER_L, [0.25, 0.0, 0.0]),
+        // (the salute every form opens with: both fists drawn back to the ribs, elbows behind her)
+        (UPPER_R, [-0.65, 0.3, 0.0]), (LOWER_R, [1.75, 0.0, 0.0]), (UPPER_L, [-0.65, -0.3, 0.0]), (LOWER_L, [1.75, 0.0, 0.0]),
     ]);
     // the plie she springs from: deep, wound up, arms wrapped across her
     let coil = Pose {
@@ -1827,7 +1865,8 @@ pub fn monk_kata(k: usize) -> Pose {
         ..set(&[
             (THIGH_R, [1.1, 0.6, 0.0]), (THIGH_L, [1.1, -0.6, 0.0]), (SHIN_R, [-2.2, -0.25, 0.0]), (SHIN_L, [-2.2, 0.25, 0.0]),
             (FOOT_R, [0.6, 0.0, 0.5]), (FOOT_L, [0.6, 0.0, -0.5]), (PELVIS, [0.0, 0.0, 0.6]), (TORSO, [-0.3, 0.0, 0.4]), (CHEST, [-0.35, 0.0, 0.5]), (HEAD, [0.4, 0.0, -0.7]),
-            (UPPER_R, [0.9, -0.7, 0.0]), (LOWER_R, [1.3, 0.0, 0.8]), (UPPER_L, [0.9, 0.7, 0.0]), (LOWER_L, [1.3, 0.0, -0.8]),
+            // (loaded: the right fist cocked at the hip, the left palm folded across to cover it)
+            (UPPER_R, [-0.7, 0.35, 0.0]), (LOWER_R, [1.8, 0.0, 0.0]), (UPPER_L, [0.8, 0.75, 0.0]), (LOWER_L, [1.4, 0.0, -0.8]),
         ])
     };
     // in the air: a full side split, toes pointed, turning; the arms rounded over her head, then flung wide
@@ -1835,8 +1874,10 @@ pub fn monk_kata(k: usize) -> Pose {
         set(&[
             (THIGH_R, [0.1, 1.5, 0.0]), (THIGH_L, [0.1, -1.45, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]), (FOOT_L, [-0.8, 0.0, 0.0]),
             (TORSO, [0.1, 0.0, 0.0]), (CHEST, [0.3, 0.0, 0.0]), (HEAD, [0.2, 0.0, 0.0]),
-            (UPPER_R, [2.6 - 2.3 * open, 0.45 + 0.95 * open, 0.0]), (LOWER_R, [0.6 - 0.5 * open, 0.0, 0.0]),
-            (UPPER_L, [2.6 - 2.3 * open, -0.45 - 0.95 * open, 0.0]), (LOWER_L, [0.6 - 0.5 * open, 0.0, 0.0]),
+            // (forearms crossed tight before her chest as she goes up, then both knife hands cut out and down
+            // along the line of the legs)
+            (UPPER_R, [1.0 - 0.75 * open, -0.45 + 1.8 * open, 0.0]), (LOWER_R, [1.6 - 1.5 * open, 0.0, 0.9 * (1.0 - open)]),
+            (UPPER_L, [1.0 - 0.75 * open, 0.45 - 1.8 * open, 0.0]), (LOWER_L, [1.6 - 1.5 * open, 0.0, -0.9 * (1.0 - open)]),
         ])
     };
     // the palm strike: a long lunge, front knee deep, the back leg one straight line with the body and the
@@ -1846,8 +1887,10 @@ pub fn monk_kata(k: usize) -> Pose {
         ..set(&[
             (THIGH_L, [1.05, -0.3, 0.0]), (SHIN_L, [-1.2, 0.1, 0.0]), (FOOT_L, [0.15, 0.0, -0.3]),
             (THIGH_R, [-0.8, 0.3, 0.0]), (SHIN_R, [-0.1, 0.0, 0.0]), (FOOT_R, [0.65, 0.0, 0.5]),
-            (PELVIS, [0.0, 0.0, -0.3]), (TORSO, [-0.3 - 0.12 * hit, 0.0, -0.2]), (CHEST, [-0.12, 0.0, -0.35]), (HEAD, [0.35, 0.0, 0.5]),
-            (UPPER_R, [1.5, 0.0, 0.0]), (LOWER_R, [0.0, 0.0, 0.0]), (UPPER_L, [-1.1, -0.35, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]),
+            // (the hips and shoulders turn INTO the strike: her right shoulder comes forward behind the palm)
+            (PELVIS, [0.0, 0.0, 0.3]), (TORSO, [-0.3 - 0.12 * hit, 0.0, 0.2]), (CHEST, [-0.12, 0.0, 0.35]), (HEAD, [0.35, 0.0, -0.5]),
+            // (the other hand snatched back to a fist at the ribs as the palm goes out: the pull that powers it)
+            (UPPER_R, [1.5, 0.0, 0.0]), (LOWER_R, [0.12 * (1.0 - hit), 0.0, 0.0]), (UPPER_L, [-0.75, -0.3, 0.0]), (LOWER_L, [1.8, 0.0, 0.0]),
         ])
     };
     // bent over backwards from the knees and the waist; `w` wheels the arms through the hold
@@ -1858,7 +1901,7 @@ pub fn monk_kata(k: usize) -> Pose {
         ..set(&[
             (THIGH_R, [1.15, 0.38, 0.0]), (THIGH_L, [1.15, -0.38, 0.0]), (SHIN_R, [-2.05, -0.15, 0.0]), (SHIN_L, [-2.05, 0.15, 0.0]),
             (FOOT_R, [0.9, 0.2, 0.4]), (FOOT_L, [0.9, -0.2, -0.4]), (TORSO, [0.8, 0.0, 0.0]), (CHEST, [0.75, 0.0, 0.0]), (HEAD, [0.25, 0.0, 0.0]),
-            (UPPER_R, [-0.6 + 1.6 * w, 1.2, 0.0]), (LOWER_R, [0.3, 0.0, 0.0]), (UPPER_L, [1.0 - 1.6 * w, -1.2, 0.0]), (LOWER_L, [0.3, 0.0, 0.0]),
+            (UPPER_R, [-0.6 + 1.6 * w, 1.1, 0.0]), (LOWER_R, [0.7, 0.0, 0.0]), (UPPER_L, [1.0 - 1.6 * w, -1.1, 0.0]), (LOWER_L, [0.7, 0.0, 0.0]),
         ])
     };
     // the kick: the knee snatched up tight (the chamber), then the leg thrown straight up past her head, on
@@ -1867,17 +1910,20 @@ pub fn monk_kata(k: usize) -> Pose {
     let chamber = set(&[
         (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [1.7, 0.2, 0.0]), (SHIN_R, [-2.3, 0.0, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
         (TORSO, [0.1, 0.0, 0.2]), (HEAD, [0.1, 0.0, 0.0]),
-        (UPPER_L, [1.0, -0.4, 0.0]), (LOWER_L, [1.3, 0.0, 0.0]), (UPPER_R, [0.2, 0.6, 0.0]), (LOWER_R, [1.4, 0.0, 0.0]),
+        // (a boxer's tight guard over the knee: both fists up before her)
+        (UPPER_L, [1.1, -0.25, 0.0]), (LOWER_L, [1.5, 0.0, 0.0]), (UPPER_R, [0.75, 0.3, 0.0]), (LOWER_R, [1.75, 0.0, 0.0]),
     ]);
     let high = set(&[
         (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.95, 0.0, 0.0]), (THIGH_R, [2.75, 0.12, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
         (TORSO, [0.3, 0.0, 0.0]), (CHEST, [0.35, 0.0, 0.0]), (HEAD, [-0.15, 0.0, 0.0]),
-        (UPPER_L, [1.3, -0.25, 0.0]), (LOWER_L, [0.2, 0.0, 0.0]), (UPPER_R, [0.2, 1.35, 0.0]), (LOWER_R, [0.15, 0.0, 0.0]),
+        // (the guard stays home: left fist by her chin; the right arm whips down and back along the kicking leg)
+        (UPPER_L, [0.9, -0.2, 0.0]), (LOWER_L, [1.75, 0.0, 0.0]), (UPPER_R, [-0.55, 0.55, 0.0]), (LOWER_R, [0.25, 0.0, 0.0]),
     ]);
     let arabesque = set(&[
         (THIGH_L, [0.25, 0.05, 0.0]), (SHIN_L, [-0.1, 0.0, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [-1.2, 0.15, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
         (TORSO, [-0.75, 0.0, 0.0]), (CHEST, [0.45, 0.0, 0.0]), (HEAD, [0.4, 0.0, 0.0]),
-        (UPPER_L, [1.9, -0.2, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]), (UPPER_R, [-0.9, 0.6, 0.0]), (LOWER_R, [0.1, 0.0, 0.0]),
+        // (a spear hand thrust on ahead, the other fist chambered at the ribs)
+        (UPPER_L, [1.9, -0.2, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]), (UPPER_R, [-0.65, 0.3, 0.0]), (LOWER_R, [1.7, 0.0, 0.0]),
     ]);
     // (frame, pose): held between equal neighbours, eased between different ones; strikes arrive fast
     let keys: [(f32, Pose); 20] = [
@@ -1913,7 +1959,8 @@ pub fn monk_roots(pose: &Pose) -> [V3; 4] {
     let head = [0.0, 0.3, 26.4];
     let mut out = [[0.0; 3]; 4];
     for (n, sx) in [-1.0f32, 1.0].iter().enumerate() {
-        let v = [sx * 5.3, head[1] - 1.4, head[2] - 3.2];
+        // (just under the ribbon of each high knot)
+        let v = [sx * 6.2, head[1] - 1.5, head[2] + 1.2];
         out[n] = fig.carry.apply(add(MID.head(), mul(sub(v, head), 1.3)));
         out[2 + n] = fig.hips.apply([sx * 2.8 * MID.xy, -1.3 * MID.xy, 12.2 * MID.z]);
     }
@@ -1936,7 +1983,7 @@ pub fn monk_points(pose: &Pose) -> [V3; 4] {
 
 /// The links of her braids (beads of hair down to a gold tie and a tuft) and sashes (silk, tapering): each link's
 /// radius, hung LINK_GAP slices apart.
-pub const BRAID: [f32; 11] = [2.1, 1.8, 2.0, 1.7, 1.9, 1.6, 1.8, 1.5, 1.7, 1.3, 1.5];
+pub const BRAID: [f32; 13] = [2.0, 1.8, 2.0, 1.8, 2.0, 1.7, 1.9, 1.6, 1.8, 1.5, 1.7, 1.3, 1.5];
 pub const SASH: [f32; 5] = [1.5, 1.4, 1.3, 1.1, 0.9];
 pub const LINK_GAP: f32 = 2.6;
 pub fn link(braid: bool, k: usize) -> Sheet {
