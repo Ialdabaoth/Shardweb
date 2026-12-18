@@ -284,6 +284,22 @@ pub enum Ask {
     Quit,
 }
 
+thread_local! {
+    /// What a joypad drawn on a touch screen says: where its stick is, and the buttons pressed since last asked.
+    static TOUCH: std::cell::RefCell<([f32; 2], u32)> = const { std::cell::RefCell::new(([0.0; 2], 0)) };
+}
+
+/// A page's own joypad (a phone has no keys): the stick as right and down on screen, each -1..1, and the buttons
+/// pressed since the last call as bits: 1 primary, 2 secondary, 4, 8 and 16 the three skills. The stick stays where
+/// it is put until the next call; a press is taken once.
+pub fn touch(stick: [f32; 2], pressed: u32) {
+    TOUCH.with(|t| {
+        let mut t = t.borrow_mut();
+        t.0 = stick;
+        t.1 |= pressed;
+    });
+}
+
 /// A game that runs in a scene. The window gives it the keys; `--bench` and `--script` let it play itself.
 pub trait Play {
     /// Optional switch between a game's camera presets.
@@ -1027,10 +1043,22 @@ impl Demo {
 
         // a gamepad does what the keys do, and both may be used at once
         let pad = self.pads.poll();
+        // and so does a joypad drawn on a touch screen (`touch`)
+        let (stick, taps) = TOUCH.with(|t| {
+            let mut t = t.borrow_mut();
+            let now = *t;
+            t.1 = 0;
+            now
+        });
+        self.pressed[0] |= taps & 1 != 0;
+        self.pressed[1] |= taps & 2 != 0;
+        for (n, skill) in self.skills.iter_mut().enumerate() {
+            *skill |= taps & (4 << n) != 0;
+        }
         let held = |k: KeyCode| self.keys.contains(&k) as i32 as f32;
         let (mx, my) = (
-            (held(KeyCode::KeyD) + held(KeyCode::ArrowRight) - held(KeyCode::KeyA) - held(KeyCode::ArrowLeft) + pad.mv[0]).clamp(-1.0, 1.0),
-            (held(KeyCode::KeyS) + held(KeyCode::ArrowDown) - held(KeyCode::KeyW) - held(KeyCode::ArrowUp) + pad.mv[1]).clamp(-1.0, 1.0),
+            (held(KeyCode::KeyD) + held(KeyCode::ArrowRight) - held(KeyCode::KeyA) - held(KeyCode::ArrowLeft) + pad.mv[0] + stick[0]).clamp(-1.0, 1.0),
+            (held(KeyCode::KeyS) + held(KeyCode::ArrowDown) - held(KeyCode::KeyW) - held(KeyCode::ArrowUp) + pad.mv[1] + stick[1]).clamp(-1.0, 1.0),
         );
         let sprint = held(KeyCode::ShiftLeft) + held(KeyCode::ShiftRight) > 0.0;
         let still = self.play.as_ref().is_some_and(|play| play.fixed_camera());

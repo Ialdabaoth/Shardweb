@@ -724,7 +724,7 @@ fn spell_parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f
     let spacing = app::tilted(40.0).1;
     let motes = vec![[[0.0f32; 3]; 4]; MOTES];
     let fire = Volume::new(assets, objects, [at[0] + 14.0, at[1], AXIS_Z])?;
-    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new(), fire })
+    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new(), fire, fire_at: at })
 }
 
 const AWAY: [f32; 2] = [-900.0, -900.0];
@@ -787,6 +787,17 @@ impl Volume {
     }
     fn at(&self, x: usize, y: usize, z: usize) -> usize {
         (z * self.n[1] + y) * self.n[0] + x
+    }
+    /// The volume goes with its caster to a new place, `by` px from the old: what still hung in it is let go.
+    fn carry(&mut self, by: [f32; 2]) {
+        if by[0] == 0.0 && by[1] == 0.0 {
+            return;
+        }
+        self.origin[0] += by[0];
+        self.origin[1] += by[1];
+        self.dense.iter_mut().for_each(|d| *d = 0.0);
+        self.heat.iter_mut().for_each(|d| *d = 0.0);
+        self.push = 0.0;
     }
     /// The cells a source of this kind fills, about its middle `m` (in cells).
     fn source_box(&self, kind: u8, m: [f32; 3]) -> ([usize; 3], [usize; 3]) {
@@ -1200,6 +1211,8 @@ struct Spell {
     ribbon: Vec<[[f32; 3]; 2]>,
     /// The fire he lets go, as a live volume: it burns on, cools and smokes after the blast is over.
     fire: Volume,
+    /// Where he stood when the volume was last placed.
+    fire_at: [f32; 2],
 }
 
 impl Spell {
@@ -1508,6 +1521,8 @@ struct Bless {
     vol: Volume,
     /// Only this spell (0 Bless, 1 Fear, 2 Heal, 3 Cleanse), or all four in turn.
     only: Option<usize>,
+    /// Where she stood when the volume was last placed.
+    vol_at: [f32; 2],
 }
 
 impl Bless {
@@ -1540,7 +1555,7 @@ impl Bless {
         let n = petals.len();
         let vol = Volume::around(assets, objects, at)?;
         let only = susuki::app::var("WM_SPELL").ok().and_then(|v| v.parse().ok());
-        Ok(Bless { at, mage, strands, floor, halo, pillar, petals, roots, t: 0.0, spacing: app::tilted(40.0).1, seed: 99, motes: vec![[0.0, 0.0, -1.0]; n], vol, only })
+        Ok(Bless { at, mage, strands, floor, halo, pillar, petals, roots, t: 0.0, spacing: app::tilted(40.0).1, seed: 99, motes: vec![[0.0, 0.0, -1.0]; n], vol, only, vol_at: at })
     }
     fn rnd(&mut self) -> f32 {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -2937,7 +2952,9 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             }
             y += 10.0;
         }
-        best.1
+        // (Heph 2026-12-18: "move our test 128 pixels north so the trees dont block all the action")
+        println!("meadow: best spot {:?}, used 128 px north of it", best.1);
+        [best.1[0], best.1[1] - 128.0]
     });
     let rnd = |n: u32, salt: u32| -> f32 {
         let mut h = n.wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
@@ -3039,7 +3056,20 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     // MEADOW_CAST=1: the Black Mage stands in the meadow and casts (Heph: "lets see how a bm's spells look in
     // situ"); the grass is flattened along his blast, the bugs flee it, the camera stays on him
     let mut mage = None;
-    if susuki::app::var("MEADOW_CAST").is_ok() {
+    // PLAY=1: the chosen character (MEADOW_CAST, the Monk if none) is walked about with the joypad and casts where
+    // it stands at a button
+    let played = susuki::app::var("PLAY").is_ok_and(|v| v != "0");
+    let who = susuki::app::var("MEADOW_CAST").unwrap_or_else(|_| if played { "monk".into() } else { String::new() });
+    let mut player = None;
+    if played {
+        let class = match who.as_str() { "monk" => None, "rm" => Some("red-mage"), "wm" => Some("white-mage"), _ => Some("black-mage") };
+        let (pw, pi) = match class {
+            Some(c) => (put(&format!("person-{c}-walk"))?, put(&format!("person-cast-{c}"))?),
+            None => (walk, idle),
+        };
+        player = Some(Player { walk: pw, idle: pi, monk: class.is_none(), busy: None, park: 0.0, moving: false, trees: trees.clone(), clock: 0.0 });
+    }
+    if !who.is_empty() {
         let mut at = [centre[0] - 64.0, centre[1] + 34.0];
         for k in 0..60u32 {
             let p = [centre[0] - 64.0 + (rnd(k, 31) - 0.5) * 40.0, centre[1] + 34.0 + (rnd(k, 32) - 0.5) * 40.0];
@@ -3048,12 +3078,15 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
                 break;
             }
         }
+        if played {
+            at = centre;
+        }
         let first = scene.objects.len();
-        let spell = if susuki::app::var("MEADOW_CAST").is_ok_and(|v| v == "monk") {
+        let spell = if who == "monk" {
             Caster::Monk(MonkCast::parts(assets, &mut scene.objects, [at[0] + 14.0, at[1]])?)
-        } else if susuki::app::var("MEADOW_CAST").is_ok_and(|v| v == "rm") {
+        } else if who == "rm" {
             Caster::Red(RedCast::parts(assets, &mut scene.objects, [at[0] + 20.0, at[1]])?)
-        } else if susuki::app::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
+        } else if who == "wm" {
             Caster::White(Bless::parts(assets, &mut scene.objects, [at[0] + 44.0, at[1]])?)
         } else {
             Caster::Black(spell_parts(assets, &mut scene.objects, at)?)
@@ -3062,7 +3095,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     }
     scene.focus = centre;
     let night = scene.day.is_some_and(|d| !(0.24..0.72).contains(&d));
-    setup.play = Some(Box::new(Meadow { mage, land, bugs, walk, idle, strands, walk_roots, idle_roots, stops, leg: 0, pos: centre, turn: 0.0, rest: 2.0, t: 0.0, spacing, night, look: centre }));
+    setup.play = Some(Box::new(Meadow { mage, land, bugs, walk, idle, strands, walk_roots, idle_roots, stops, leg: 0, pos: centre, turn: 0.0, rest: 2.0, t: 0.0, spacing, night, look: centre, player }));
     setup.scale = 3.0;
     Ok(setup)
 }
@@ -3114,6 +3147,83 @@ impl Caster {
             Caster::Monk(m) => m.t,
         }
     }
+    fn set_t(&mut self, t: f32) {
+        match self {
+            Caster::Black(s) => s.t = t,
+            Caster::White(b) => b.t = t,
+            Caster::Red(r) => r.t = t,
+            Caster::Monk(m) => m.t = t,
+        }
+    }
+    /// Seconds one pass of the casting takes.
+    fn span(&self) -> f32 {
+        match self {
+            Caster::Black(_) | Caster::White(_) => people::CAST_FRAMES as f32 / people::CAST_FPS,
+            Caster::Red(_) => people::RED_FRAMES as f32 / people::RED_FPS,
+            Caster::Monk(_) => people::KATA_FRAMES as f32 / people::KATA_FPS,
+        }
+    }
+    /// How many different passes there are to pick from: the Black Mage's lightning, fire and cold; the White
+    /// Mage's Bless, Fear, Heal and Cleanse; the Red Mage's and the Monk's one routine.
+    fn passes(&self) -> usize {
+        match self {
+            Caster::Black(_) => 3,
+            Caster::White(_) => 4,
+            Caster::Red(_) | Caster::Monk(_) => 1,
+        }
+    }
+    /// The caster now stands at `at`. `cast`: a casting starts here, so the spell's volume comes along (emptied).
+    fn move_to(&mut self, at: [f32; 2], cast: bool) {
+        match self {
+            Caster::Black(s) => {
+                if cast {
+                    s.fire.carry([at[0] - s.fire_at[0], at[1] - s.fire_at[1]]);
+                    s.fire_at = at;
+                }
+                s.at = at;
+            }
+            Caster::White(b) => {
+                if cast {
+                    b.vol.carry([at[0] - b.vol_at[0], at[1] - b.vol_at[1]]);
+                    b.vol_at = at;
+                    b.only = None;
+                }
+                b.at = at;
+            }
+            Caster::Red(r) => r.at = at,
+            Caster::Monk(m) => m.at = at,
+        }
+    }
+    /// The objects that are the caster's own body, hair and cloth (not the spell's).
+    fn body(&self) -> Vec<usize> {
+        let links = |strands: &Vec<Strand>| strands.iter().flat_map(|s| s.objects.iter().copied()).collect::<Vec<usize>>();
+        match self {
+            Caster::Black(s) => s.mages.iter().copied().chain(links(&s.strands)).collect(),
+            Caster::White(b) => std::iter::once(b.mage).chain(links(&b.strands)).collect(),
+            Caster::Red(r) => vec![r.obj],
+            Caster::Monk(m) => std::iter::once(m.obj).chain(links(&m.strands)).collect(),
+        }
+    }
+}
+
+/// Somebody at the controls in the meadow (PLAY=1): a joypad walks the chosen character about, the action
+/// buttons start a casting where they stand (Heph 2026-12-18: "a character selector, a virtual joypad, and some
+/// action buttons").
+struct Player {
+    /// The walk and the idle of whoever is played (the Monk's own are the meadow's, with her chains).
+    walk: usize,
+    idle: usize,
+    monk: bool,
+    /// A casting is running: the time on the caster's clock it ends at.
+    busy: Option<f32>,
+    /// Where the caster's clock waits between castings: the start of the last pass, so what it left behind
+    /// (smoke, frost) stays what it was.
+    park: f32,
+    moving: bool,
+    /// Tree trunks: not walked through.
+    trees: Vec<[f32; 2]>,
+    /// `--bench` only: the stand-in player's clock.
+    clock: f32,
 }
 
 struct Meadow {
@@ -3137,17 +3247,116 @@ struct Meadow {
     night: bool,
     /// Where the camera looks: it follows her a little behind, so the picture drifts, never jerks.
     look: [f32; 2],
+    /// PLAY=1: somebody is at the controls.
+    player: Option<Player>,
+}
+
+impl Meadow {
+    /// `--bench` with PLAY=1: a stand-in at the controls, who walks a square and tries each action in turn.
+    fn stand_in(&mut self, dt: f32) -> Keys {
+        let (span, passes) = self.mage.as_ref().map_or((4.0, 1), |m| (m.0.span(), m.0.passes()));
+        let pl = self.player.as_mut().unwrap();
+        pl.clock += dt;
+        let cycle = 1.6 + span + 0.8;
+        let (k, u) = ((pl.clock / cycle) as usize, pl.clock % cycle);
+        let dir = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]][k % 4];
+        let press = u >= 1.5 && u - dt < 1.5;
+        let n = k % passes;
+        Keys { mv: if u < 1.3 { dir } else { [0.0, 0.0] }, primary: press && n == 0, secondary: press && n == 1, sprint: false, skills: [press && n == 2, press && n == 3, press && n == 4] }
+    }
+    /// Where a body can stand: dry ground, clear of tree trunks, and no cliff between here and there.
+    fn free(&self, from: [f32; 2], to: [f32; 2]) -> bool {
+        let l = self.land;
+        let dry = l.top(to[0], to[1]) > 0.0 && l.water(to[0], to[1]).is_none();
+        let level = (l.stand(to[0], to[1]) - l.stand(from[0], from[1])).abs() < 5.0;
+        let trunk = self.player.as_ref().is_some_and(|p| p.trees.iter().any(|t| {
+            let (was, now) = ((t[0] - from[0]).powi(2) + (t[1] - from[1]).powi(2), (t[0] - to[0]).powi(2) + (t[1] - to[1]).powi(2));
+            // (whoever is already inside a trunk's ring may still walk out of it)
+            now < 11.0 * 11.0 && now < was
+        }));
+        dry && level && !trunk
+    }
 }
 
 impl Play for Meadow {
-    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
-        self.auto(scene, assets, cam_angle, dt);
+    fn update(&mut self, scene: &mut Scene, _assets: &Assets, keys: &Keys, _cam_angle: f32, dt: f32) {
+        let keys = self.player.is_some().then(|| Keys { mv: keys.mv, primary: keys.primary, secondary: keys.secondary, sprint: keys.sprint, skills: keys.skills });
+        self.run(scene, keys, dt);
     }
     fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        let keys = self.player.is_some().then(|| self.stand_in(dt));
+        self.run(scene, keys, dt);
+    }
+    fn fixed_camera(&self) -> bool {
+        self.player.is_some()
+    }
+    fn done(&self) -> bool {
+        self.t > 60.0
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("the monk wandered the meadow for {:.1} s, {} stops", self.t, self.stops.len());
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        let alt = self.land.stand(self.pos[0], self.pos[1]);
+        [self.look[0], self.look[1] - alt * self.spacing / 0.75]
+    }
+}
+
+impl Meadow {
+    fn run(&mut self, scene: &mut Scene, keys: Option<Keys>, dt: f32) {
         const SPEED: f32 = 15.0;
         self.t += dt;
+        if let Some(keys) = &keys {
+            // the caster's clock: a casting that is through hands the body back to the walker; between castings the
+            // clock waits where the last pass began
+            let mut started = false;
+            if let (Some(pl), Some((spell, ..))) = (&mut self.player, &mut self.mage) {
+                if pl.busy.is_some_and(|end| spell.t() + dt >= end) {
+                    pl.busy = None;
+                    self.pos = spell.at();
+                }
+                if pl.busy.is_none() {
+                    spell.set_t(pl.park);
+                    spell.move_to(self.pos, false);
+                    let n = [keys.primary, keys.secondary, keys.skills[0], keys.skills[1], keys.skills[2]].iter().position(|&b| b);
+                    if let Some(n) = n.filter(|&n| n < spell.passes()) {
+                        spell.move_to(self.pos, true);
+                        pl.park = n as f32 * spell.span();
+                        spell.set_t(pl.park);
+                        pl.busy = Some(pl.park + spell.span() - 0.03);
+                        started = true;
+                    }
+                }
+            }
+            let busy = started || self.player.as_ref().is_some_and(|p| p.busy.is_some());
+            let len = (keys.mv[0] * keys.mv[0] + keys.mv[1] * keys.mv[1]).sqrt();
+            let moving = !busy && len > 0.2;
+            if moving {
+                let k = (if keys.sprint { 70.0 } else { 44.0 }) * dt / len.max(1.0);
+                let step = [keys.mv[0] * k, keys.mv[1] * k];
+                // blocked straight on, she slides along whatever is in the way
+                for by in [step, [step[0], 0.0], [0.0, step[1]]] {
+                    let to = [self.pos[0] + by[0], self.pos[1] + by[1]];
+                    if (by[0] != 0.0 || by[1] != 0.0) && self.free(self.pos, to) {
+                        self.pos = to;
+                        break;
+                    }
+                }
+                let want = susuki::scene::facing(step);
+                let mut by = want - self.turn;
+                while by > std::f32::consts::PI { by -= std::f32::consts::TAU; }
+                while by < -std::f32::consts::PI { by += std::f32::consts::TAU; }
+                self.turn += by * (dt * 12.0).min(1.0);
+            }
+            if let Some(pl) = &mut self.player {
+                pl.moving = moving;
+            }
+            self.rest = if moving { 0.0 } else { 1.0 };
+        }
         let walking = self.rest <= 0.0;
-        if walking {
+        if keys.is_some() {
+        } else if walking {
             let to = self.stops[(self.leg + 1) % self.stops.len()];
             let d = [to[0] - self.pos[0], to[1] - self.pos[1]];
             let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
@@ -3199,7 +3408,9 @@ impl Play for Meadow {
         scene.pushers.clear();
         scene.pusher_alt.clear();
         let mut mobs = Vec::new();
-        if self.mage.is_none() {
+        // (played, the Monk walks and idles as herself between her castings; anyone else has no part of her)
+        let herself = self.mage.is_none() || self.player.as_ref().is_some_and(|p| p.monk && p.busy.is_none());
+        if herself {
             scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 15.0, strength: 0.9 });
             scene.pusher_alt.push(alt * self.spacing);
             mobs.push(self.pos);
@@ -3231,6 +3442,23 @@ impl Play for Meadow {
             *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;
             for o in &mut scene.objects[*first..*last] {
                 o.alt += *base;
+            }
+            if let Some(pl) = &self.player {
+                // between castings the caster's own body is put away and the walker stands in for it
+                let busy = pl.busy.is_some();
+                if !busy {
+                    for o in spell.body() {
+                        scene.objects[o].pos = AWAY;
+                    }
+                }
+                if !pl.monk {
+                    let (shown, hidden) = if pl.moving { (pl.walk, pl.idle) } else { (pl.idle, pl.walk) };
+                    scene.objects[hidden].pos = AWAY;
+                    let o = &mut scene.objects[shown];
+                    o.pos = if busy { AWAY } else { self.pos };
+                    o.turn = self.turn;
+                    o.alt = *base;
+                }
             }
             // the world feels it: the gathering draws the grass in round him, the blast lays it flat along its way
             let phase = spell.t() % (people::CAST_FRAMES as f32 / people::CAST_FPS);
@@ -3282,8 +3510,9 @@ impl Play for Meadow {
                     mobs.push(p);
                 }
             }
-            let lead = if white { 0.0 } else if let Caster::Monk(m) = spell { m.at[0] + MonkCast::LEAP * 0.5 - at[0] } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
-            self.look = [self.look[0] + (at[0] + lead - self.look[0]) * (dt * 3.0).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * 3.0).min(1.0)];
+            let lead = if white || self.player.as_ref().is_some_and(|p| p.busy.is_none()) { 0.0 } else if let Caster::Monk(m) = spell { m.at[0] + MonkCast::LEAP * 0.5 - at[0] } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
+            let quick = if self.player.is_some() { 5.0 } else { 3.0 };
+            self.look = [self.look[0] + (at[0] + lead - self.look[0]) * (dt * quick).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * quick).min(1.0)];
         }
         let l = self.land;
         let ground = |x: f32, y: f32| l.stand(x, y);
@@ -3294,17 +3523,6 @@ impl Play for Meadow {
         }
         let alt = self.land.stand(self.look[0], self.look[1]);
         scene.focus = [self.look[0], self.look[1] - alt * self.spacing / 0.75];
-    }
-    fn done(&self) -> bool {
-        self.t > 60.0
-    }
-    fn report(&self, _cut: bool) -> bool {
-        println!("the monk wandered the meadow for {:.1} s, {} stops", self.t, self.stops.len());
-        true
-    }
-    fn focus(&self) -> [f32; 2] {
-        let alt = self.land.stand(self.pos[0], self.pos[1]);
-        [self.look[0], self.look[1] - alt * self.spacing / 0.75]
     }
 }
 
@@ -3977,4 +4195,11 @@ pub fn novum_start(pack: Vec<u8>, line: String) {
     app::set_vars(vars);
     app::set_lighting(include_str!("ground.wgsl"));
     app::web_with("examples/novum/assets", "novum", &pack, &make, &args.join("&"));
+}
+
+/// The page's joypad and buttons (see `app::touch`), called whenever either changes.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn novum_pad(x: f32, y: f32, pressed: u32) {
+    app::touch([x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0)], pressed);
 }

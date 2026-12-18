@@ -513,6 +513,10 @@ fn main() {
     boulders(&mut out);
     // the Monk's idle with braids and sashes left off, for the spring chains
     let n = people::stance_frames("monk");
+    // walks for the playable meadow (Heph 2026-12-18: "a character selector, a virtual joypad, and some action buttons")
+    for (name, look, bearing) in [("black-mage", &people::BLACK_MAGE, &people::CALM), ("white-mage", &people::WHITE_MAGE, &people::CALM), ("red-mage", &people::RED_MAGE, &people::STOMP)] {
+        person(&format!("{name}-walk"), &(0..8).map(|k| people::grounded(&people::person(look, &people::Pose { tail: true, ..people::gait(k, bearing) }, &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), 8, &glow, &mut out);
+    }
     person("monk-walk", &(0..8).map(|k| people::grounded(&people::person(&people::MONK, &people::gait(k, &people::GRACE), &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("monk-idle", &(0..n).map(|k| people::grounded(&people::person(&people::MONK, &people::Pose { tail: false, ..people::stance("monk", k) }, &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), people::STANCE_FPS, &glow, &mut out);
     person("red-kata", &(0..people::RED_FRAMES).map(|k| people::grounded(&people::person(&people::RED_MAGE, &people::red_kata(k), &people::MID), 60, 60, 66).0).collect::<Vec<_>>(), people::RED_FPS as u32, &glow, &mut out);

@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>nOvum phone test</title>
-<meta name="claude:search" content="A phone performance test of the nOvum game engine. Pick a meadow scene and quality options, then watch it run in the browser with WebGPU and read the frames per second at the bottom. Pixel-art diorama with a character walking or casting spells.">
+<meta name="claude:search" content="A playable phone test of the nOvum game engine. Pick a character, walk a pixel-art meadow with an on-screen joypad and cast spells with action buttons, in the browser with WebGPU, with the frame rate shown.">
 <style>
   html, body { margin: 0; height: 100%; background: #101216; color: #dfe3ee; font: 16px/1.45 system-ui, sans-serif; }
   #menu { max-width: 460px; margin: 0 auto; padding: 18px 16px 40px; }
   h1 { font-size: 22px; margin: 6px 0 4px; }
+  h2 { font-size: 16px; margin: 16px 0 0; color: #c9cfe0; }
   p { margin: 6px 0 14px; color: #aab0c0; }
   button.scene { display: block; width: 100%; margin: 10px 0; padding: 14px 16px; border: 1px solid #4a5068; border-radius: 10px; background: #1c2030; color: #f0f2f8; font: inherit; text-align: left; }
   button.scene small { display: block; color: #9aa2b8; }
@@ -17,8 +18,13 @@
   #stage { display: none; position: fixed; inset: 0; background: #101216; }
   canvas { display: block; width: 100vw; height: 100vh; outline: none; image-rendering: pixelated; touch-action: none; }
   #fps, #status { position: fixed; left: 10px; right: 10px; color: #fff; font: 14px/1.4 system-ui, sans-serif; text-shadow: 0 1px 3px #000, 0 0 2px #000; pointer-events: none; }
-  #fps { bottom: 10px; }
-  #status { top: 10px; color: #ffb4a8; }
+  #fps { top: 10px; right: 80px; font-size: 12px; }
+  #status { top: 46px; color: #ffb4a8; }
+  #stick { position: fixed; left: 18px; bottom: 26px; width: 132px; height: 132px; border-radius: 50%; border: 2px solid #ffffff66; background: #10121655; touch-action: none; display: none; }
+  #knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: #ffffffaa; pointer-events: none; }
+  #acts { position: fixed; right: 14px; bottom: 26px; width: 150px; display: none; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 10px; }
+  #acts button { width: 68px; height: 68px; border-radius: 50%; border: 2px solid #ffffff88; background: #1c2030aa; color: #fff; font: 600 13px system-ui, sans-serif; touch-action: none; }
+  #acts button:active, #acts button.down { background: #f0c05acc; color: #111; }
   #again { position: fixed; right: 10px; top: 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid #4a5068; background: #1c2030cc; color: #fff; font: inherit; }
   #bar { height: 8px; border: 1px solid #5a5674; margin-top: 10px; display: none; }
   #fill { width: 0; height: 100%; background: #7cce76; }
@@ -27,12 +33,13 @@
 <body>
 <div id="menu">
   <h1>nOvum phone test</h1>
-  <p>Pick a scene. It downloads the engine (up to 3 MB, once) plus that scene's art, then runs. The number at the bottom of the screen is the real frame rate. Bloom and blur are off in this build.</p>
-  <button class="scene" data-pack="meadow-walk" data-line="">Monk walking the meadow<small>lightest: 1.4 MB of art</small></button>
-  <button class="scene" data-pack="meadow-monk" data-line="MEADOW_CAST=monk">Monk: leap, burning fist, death strike<small>2.2 MB of art</small></button>
-  <button class="scene" data-pack="meadow-wm" data-line="MEADOW_CAST=wm">White Mage: bless, fear, heal, cleanse<small>2.7 MB of art</small></button>
-  <button class="scene" data-pack="meadow-rm" data-line="MEADOW_CAST=rm">Red Mage: shield dome, smite, heroism<small>3.3 MB of art</small></button>
-  <button class="scene" data-pack="meadow-1" data-line="MEADOW_CAST=1">Black Mage: lightning, fire, cold<small>heaviest: 4.4 MB of art</small></button>
+  <p>Pick a character. It downloads the engine (about 3 MB) plus that character's art (7 to 10 MB), then you walk the meadow with the stick on the left and act with the buttons on the right. On a keyboard: arrows or WASD, then J, Space, Q, E, F. The line at the top is the real frame rate. Bloom and blur are off in this build.</p>
+  <h2>Play</h2>
+  <button class="scene" data-pack="meadow-monk" data-line="PLAY=1&MEADOW_CAST=monk" data-acts="Kata">Monk<small>one button: flying leap, burning fist, death strike</small></button>
+  <button class="scene" data-pack="meadow-1" data-line="PLAY=1&MEADOW_CAST=1" data-acts="Bolt,Fire,Cold">Black Mage<small>three buttons: lightning, fire, cold</small></button>
+  <button class="scene" data-pack="meadow-wm" data-line="PLAY=1&MEADOW_CAST=wm" data-acts="Bless,Fear,Heal,Cleanse">White Mage<small>four buttons: bless, fear, heal, cleanse</small></button>
+  <button class="scene" data-pack="meadow-rm" data-line="PLAY=1&MEADOW_CAST=rm" data-acts="Kata">Red Mage<small>one button: shield dome, smite, heroism</small></button>
+  <label><input type="checkbox" id="watch">Just watch (the character plays by itself, no controls)</label>
   <label><input type="checkbox" id="half">30 frames a second (cooler phone, longer battery)</label>
   <label><input type="checkbox" id="noglow">Light grid off (spells and glows stop lighting the ground)</label>
   <label><input type="checkbox" id="fine">Finer picture (more pixels to draw)</label>
@@ -43,6 +50,8 @@
   <canvas id="game" tabindex="0"></canvas>
   <div id="status"></div>
   <div id="fps">starting</div>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="acts"></div>
   <button id="again">Back</button>
 </div>
 <script type="module">
@@ -85,6 +94,36 @@
     for (let i = 0, at = 4; i < n; i++, at++) out[i] = px[Math.floor(at / 3) * 4 + (at % 3)];
     return out;
   }
+  // the joypad and the action buttons: every change is told to the engine at once
+  function controls(pad, names) {
+    const stick = $("stick"), knob = $("knob"), acts = $("acts");
+    let at = [0, 0], finger = null;
+    const tell = (pressed) => pad(at[0], at[1], pressed);
+    const move = (e) => {
+      const box = stick.getBoundingClientRect();
+      let x = (e.clientX - box.left - box.width / 2) / 46, y = (e.clientY - box.top - box.height / 2) / 46;
+      const far = Math.hypot(x, y);
+      if (far > 1) { x /= far; y /= far; }
+      at = far < 0.18 ? [0, 0] : [x, y];
+      knob.style.transform = "translate(" + x * 41 + "px," + y * 41 + "px)";
+      tell(0);
+    };
+    stick.addEventListener("pointerdown", (e) => { finger = e.pointerId; stick.setPointerCapture(finger); move(e); e.preventDefault(); });
+    stick.addEventListener("pointermove", (e) => { if (e.pointerId === finger) move(e); });
+    const lift = (e) => { if (e.pointerId !== finger) return; finger = null; at = [0, 0]; knob.style.transform = ""; tell(0); };
+    stick.addEventListener("pointerup", lift);
+    stick.addEventListener("pointercancel", lift);
+    names.forEach((name, n) => {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.addEventListener("pointerdown", (e) => { b.classList.add("down"); tell(1 << n); e.preventDefault(); });
+      for (const up of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(up, () => b.classList.remove("down"));
+      acts.appendChild(b);
+    });
+    stick.style.display = "block";
+    acts.style.display = "flex";
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
   let started = false;
   async function start(button) {
     if (started) return;
@@ -101,8 +140,10 @@
       $("stage").style.display = "block";
       // picture px are drawn as whole blocks of screen px: about 200 px across the short side, or 300 when finer
       const canvas = $("game");
-      const line = ["scene=meadow", "PICTURE_SHORT=" + ($("fine").checked ? 300 : 200), "DAY=0.7", "OUTLINE=sel", button.dataset.line, $("half").checked ? "HALF_RATE=1" : "", $("noglow").checked ? "GLOW=0" : ""].filter(Boolean).join("&");
-      const { default: init, novum_start } = await import("./novum.js");
+      const playing = !$("watch").checked;
+      const line = ["scene=meadow", "PICTURE_SHORT=" + ($("fine").checked ? 300 : 200), "DAY=0.7", "OUTLINE=sel", playing ? button.dataset.line : button.dataset.line.replace("PLAY=1&", ""), $("half").checked ? "HALF_RATE=1" : "", $("noglow").checked ? "GLOW=0" : ""].filter(Boolean).join("&");
+      const { default: init, novum_start, novum_pad } = await import("./novum.js");
+      if (playing) controls(novum_pad, button.dataset.acts.split(","));
       const quiet = async (f) => {
         // the window library leaves its start by throwing on purpose; anything else is a real error
         try { await f(); } catch (e) { if (!String(e).includes("Using exceptions for control flow")) throw e; }

@@ -2388,6 +2388,11 @@ pub const GRACE: Bearing = Bearing { sway: 0.14, lean: 0.06, chin: 0.06, stride:
 /// Timid: quick little steps on tiptoe, hunched over the tool hugged to the chest, head down, eyes shut.
 pub const TIMID: Bearing = Bearing { sway: 0.0, lean: -0.22, chin: -0.18, stride: 0.3, knee: 1.1, bounce: 1.0, tiptoe: 0.55, cross: 0.0, arms: 0.0, hip_hand: false, clutch: true, mood: Mood::Shut };
 
+/// Calm (the mages crossing a meadow): unhurried even steps, upright, the arms barely swinging.
+pub const CALM: Bearing = Bearing { sway: 0.07, lean: 0.03, chin: 0.02, stride: 0.42, knee: 0.6, bounce: 0.5, tiptoe: 0.1, cross: 0.04, arms: 0.22, hip_hand: false, clutch: false, mood: Mood::Open };
+/// Stomp (the Red Mage): short heavy flat-footed steps, hunched a little into them, the whole body dropping on each.
+pub const STOMP: Bearing = Bearing { sway: 0.12, lean: -0.08, chin: 0.0, stride: 0.4, knee: 0.95, bounce: 1.1, tiptoe: 0.0, cross: 0.0, arms: 0.2, hip_hand: false, clutch: false, mood: Mood::Open };
+
 /// Frame `k` of 8 of a walk carried with bearing `b`.
 pub fn gait(k: usize, b: &Bearing) -> Pose {
     let a = k as f32 / 8.0 * std::f32::consts::TAU;
