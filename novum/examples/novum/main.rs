@@ -724,7 +724,7 @@ fn spell_parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f
     let spacing = app::tilted(40.0).1;
     let motes = vec![[[0.0f32; 3]; 4]; MOTES];
     let fire = Volume::new(assets, objects, [at[0] + 14.0, at[1], AXIS_Z])?;
-    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new(), fire, fire_at: at })
+    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new(), fire, fire_at: at, aim: 0.0 })
 }
 
 const AWAY: [f32; 2] = [-900.0, -900.0];
@@ -758,6 +758,9 @@ struct Volume {
     parked: bool,
     /// Marks laid this cast: where (world px), how big, how old (s).
     laid: Vec<([f32; 2], f32, f32, u8)>,
+    /// Cells that are rock, earth or wood (empty: none are): nothing flows into them, and what is blown at them
+    /// piles up and splashes aside (Heph 2026-12-18: "can the bm spells be made to work physically?").
+    solid: Vec<bool>,
 }
 
 impl Volume {
@@ -774,7 +777,7 @@ impl Volume {
         let smoke = (0..600).map(|_| put("fx-smoke")).collect::<Result<Vec<_>, _>>()?;
         let marks = (0..10).map(|_| put("fx-mark")).collect::<Result<Vec<_>, _>>()?;
         let origin = [mouth[0] - 5.0 * cell, mouth[1] - n[1] as f32 * cell * 0.5, 0.0];
-        Ok(Volume { n, cell, origin, dense: vec![0.0; n[0] * n[1] * n[2]], heat: vec![0.0; n[0] * n[1] * n[2]], hot, smoke, time: 0.0, push: 0.0, kind: 0, marks, laid: Vec::new(), live: None, parked: false })
+        Ok(Volume { n, cell, origin, dense: vec![0.0; n[0] * n[1] * n[2]], heat: vec![0.0; n[0] * n[1] * n[2]], hot, smoke, time: 0.0, push: 0.0, kind: 0, marks, laid: Vec::new(), solid: Vec::new(), live: None, parked: false })
     }
     /// A volume round someone standing at `at`, for spells that rise, fall or spread about their caster.
     fn around(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<Volume, String> {
@@ -798,6 +801,28 @@ impl Volume {
         self.dense.iter_mut().for_each(|d| *d = 0.0);
         self.heat.iter_mut().for_each(|d| *d = 0.0);
         self.push = 0.0;
+        self.laid.clear();
+    }
+    /// Says which cells are solid: `is(p)` for a cell's middle (px, px, slices above the volume's floor).
+    fn walls(&mut self, is: &dyn Fn([f32; 3]) -> bool) {
+        let (n, cell, o) = (self.n, self.cell, self.origin);
+        self.solid = vec![false; n[0] * n[1] * n[2]];
+        for z in 0..n[2] {
+            for y in 0..n[1] {
+                for x in 0..n[0] {
+                    let i = self.at(x, y, z);
+                    self.solid[i] = is([o[0] + (x as f32 + 0.5) * cell, o[1] + (y as f32 + 0.5) * cell, (z as f32 + 0.5) * cell]);
+                }
+            }
+        }
+    }
+    /// Whether the place `p` (px, px, slices) is inside something solid.
+    fn wall(&self, p: [f32; 3]) -> bool {
+        if self.solid.is_empty() {
+            return false;
+        }
+        let c = [(p[0] - self.origin[0]) / self.cell, (p[1] - self.origin[1]) / self.cell, (p[2] - self.origin[2]) / self.cell];
+        (0..3).all(|j| c[j] >= 0.0 && c[j] < self.n[j] as f32) && self.solid[self.at(c[0] as usize, c[1] as usize, c[2] as usize)]
     }
     /// The cells a source of this kind fills, about its middle `m` (in cells).
     fn source_box(&self, kind: u8, m: [f32; 3]) -> ([usize; 3], [usize; 3]) {
@@ -912,6 +937,19 @@ impl Volume {
                         _ => -3.5 * (1.0 - 0.8 * self.push),
                     };
                     let mut v = [run + churn[0], ry * fan + churn[1], rz * fan + churn[2] + lift];
+                    if !self.solid.is_empty() {
+                        if self.solid[i] {
+                            self.dense[i] = 0.0;
+                            self.heat[i] = 0.0;
+                            continue;
+                        }
+                        // up against a wall the blast cannot go on: it stops, wells up the face and spills round
+                        let ahead_solid = (1..=2).any(|k| x + k < n[0] && self.solid[self.at(x + k, y, z)]);
+                        if ahead_solid {
+                            let side = if (y + z) % 2 == 0 { 1.0 } else { -1.0 };
+                            v = [churn[0] * 0.3 - 1.0, v[1] + side * run * 0.55, v[2] + run * 0.45];
+                        }
+                    }
                     if kind >= 3 {
                         // round a caster: everything turns about the upright through her
                         let (ax, ay) = (p[0] - m[0], p[1] - m[1]);
@@ -1213,6 +1251,9 @@ struct Spell {
     fire: Volume,
     /// Where he stood when the volume was last placed.
     fire_at: [f32; 2],
+    /// Which way the spell goes, as a turn from screen right (the spell is made along +x and turned about him
+    /// afterwards: `aimed`).
+    aim: f32,
 }
 
 impl Spell {
@@ -1469,6 +1510,14 @@ impl Spell {
                         p = [p[0] + 2.0, p[1] + dy, (p[2] + dz).clamp(1.0, 46.0)];
                         // a thin fork dies out
                         if thick < 0.7 && self.rnd() < 0.04 {
+                            break;
+                        }
+                        // the bolt goes to ground in the first rock, bank or trunk in its way
+                        if self.fire.wall(p) {
+                            for _ in 0..6 {
+                                dot(scene, [p[0] - 2.0 + (self.rnd() - 0.5) * 9.0, p[1] + (self.rnd() - 0.5) * 9.0, (p[2] + (self.rnd() - 0.5) * 9.0).max(1.0)], thick * 0.8);
+                            }
+                            self.fire.charge([p[0] - 3.0, p[1], p[2]], 1.0);
                             break;
                         }
                         dot(scene, p, thick);
@@ -3071,7 +3120,18 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             Some(c) => (put(&format!("person-{c}-walk"))?, put(&format!("person-cast-{c}"))?),
             None => (walk, idle),
         };
-        player = Some(Player { walk: pw, idle: pi, monk: class.is_none(), busy: None, park: 0.0, moving: false, trees: trees.clone(), clock: 0.0 });
+        // what stands in the way of feet and of spells: trunks, and boulders by their size
+        let mut blocks: Vec<([f32; 2], f32, f32)> = trees.iter().map(|t| (*t, 8.0, 999.0)).collect();
+        let mut plants = Vec::new();
+        for (n, o) in scene.objects.iter().enumerate() {
+            let def = &assets.defs[o.def];
+            if def.id.starts_with("grown-boulder") || def.id.starts_with("grown-mossrock") {
+                blocks.push((o.pos, def.w as f32 * 0.36 * o.scale.max(0.1), def.count as f32 * o.scale.max(0.1)));
+            } else if def.id.starts_with("grown-") && def.top < 20 {
+                plants.push(n);
+            }
+        }
+        player = Some(Player { walk: pw, idle: pi, monk: class.is_none(), busy: None, park: 0.0, moving: false, blocks, plants, aimed: Vec::new(), clock: 0.0 });
     }
     if !who.is_empty() {
         let mut at = [centre[0] - 64.0, centre[1] + 34.0];
@@ -3236,8 +3296,12 @@ struct Player {
     /// (smoke, frost) stays what it was.
     park: f32,
     moving: bool,
-    /// Tree trunks: not walked through.
-    trees: Vec<[f32; 2]>,
+    /// Tree trunks and boulders: where, how wide (px), how tall (slices). Not walked through, and they stop a spell.
+    blocks: Vec<([f32; 2], f32, f32)>,
+    /// Small plants (their objects): fire burns them away.
+    plants: Vec<usize>,
+    /// Where each of the caster's things was last put after turning it to his aim (see `Meadow::run`).
+    aimed: Vec<[f32; 2]>,
     /// `--bench` only: the stand-in player's clock.
     clock: f32,
 }
@@ -3286,10 +3350,10 @@ impl Meadow {
         let l = self.land;
         let dry = l.top(to[0], to[1]) > 0.0 && l.water(to[0], to[1]).is_none();
         let level = (l.stand(to[0], to[1]) - l.stand(from[0], from[1])).abs() < 5.0;
-        let trunk = self.player.as_ref().is_some_and(|p| p.trees.iter().any(|t| {
+        let trunk = self.player.as_ref().is_some_and(|p| p.blocks.iter().any(|(t, r, _)| {
             let (was, now) = ((t[0] - from[0]).powi(2) + (t[1] - from[1]).powi(2), (t[0] - to[0]).powi(2) + (t[1] - to[1]).powi(2));
             // (whoever is already inside a trunk's ring may still walk out of it)
-            now < 11.0 * 11.0 && now < was
+            now < (r + 3.0) * (r + 3.0) && now < was
         }));
         dry && level && !trunk
     }
@@ -3343,6 +3407,20 @@ impl Meadow {
                         spell.only(n);
                         spell.move_to(self.pos, true);
                         spell.set_t(from);
+                        if let Caster::Black(s) = spell {
+                            // it goes the way he faces, and the world is in its way: ground that rises, boulders, trunks
+                            s.aim = self.turn + std::f32::consts::FRAC_PI_2;
+                            let (sn, cs) = s.aim.sin_cos();
+                            let (at, land) = (self.pos, self.land);
+                            let floor = land.stand(at[0], at[1]) + 1.5;
+                            let near: Vec<([f32; 2], f32, f32)> = pl.blocks.iter().filter(|b| (b.0[0] - at[0]).powi(2) + (b.0[1] - at[1]).powi(2) < 230.0 * 230.0).map(|b| (b.0, b.1, b.2 + land.stand(b.0[0], b.0[1]) - floor)).collect();
+                            s.fire.walls(&|p: [f32; 3]| {
+                                let d = [p[0] - at[0], p[1] - at[1]];
+                                let w = [at[0] + d[0] * cs - d[1] * sn, at[1] + d[0] * sn + d[1] * cs];
+                                // (not right round him: he does not cast into his own feet)
+                                d[0] * d[0] + d[1] * d[1] > 100.0 && (land.stand(w[0], w[1]) - floor > p[2] + 1.0 || near.iter().any(|(b, r, h)| p[2] < *h && (b[0] - w[0]).powi(2) + (b[1] - w[1]).powi(2) < r * r))
+                            });
+                        }
                         // (part way through a routine she may have travelled: it is set so that she is here now)
                         let there = spell.at();
                         spell.move_to([2.0 * self.pos[0] - there[0], 2.0 * self.pos[1] - there[1]], false);
@@ -3460,6 +3538,39 @@ impl Meadow {
                 scene.glow = Some(Box::default());
             }
             spell.step(scene, dt);
+            let mut aim = 0.0;
+            if let (Caster::Black(s), Some(pl)) = (&*spell, &mut self.player) {
+                // the spell was made along +x: all of it is turned about him to the way he aimed. (What the spell did
+                // not move this frame is where it was put last frame, and is left there.)
+                aim = s.aim;
+                let (sn, cs) = aim.sin_cos();
+                let about = s.at;
+                let turned = |p: [f32; 2]| [about[0] + (p[0] - about[0]) * cs - (p[1] - about[1]) * sn, about[1] + (p[0] - about[0]) * sn + (p[1] - about[1]) * cs];
+                pl.aimed.resize(*last - *first, AWAY);
+                for (o, was) in scene.objects[*first..*last].iter_mut().zip(pl.aimed.iter_mut()) {
+                    if o.pos != *was && o.pos[0] > -800.0 {
+                        o.pos = turned(o.pos);
+                    }
+                    *was = o.pos;
+                }
+                for &m in s.mages.iter().chain(&s.rings) {
+                    scene.objects[m].turn += aim;
+                }
+                for l in &mut scene.lights {
+                    l.pos = turned(l.pos);
+                }
+                // where fire has just scorched the ground, what grew there is gone
+                for m in s.fire.laid.iter().filter(|m| m.3 == 0 && m.2 < 0.25) {
+                    let (c, r) = (turned(m.0), 13.0 * m.1.max(0.7));
+                    for &g in &pl.plants {
+                        let o = &mut scene.objects[g];
+                        if (o.pos[0] - c[0]).powi(2) + (o.pos[1] - c[1]).powi(2) < r * r {
+                            o.pos = AWAY;
+                        }
+                    }
+                }
+            }
+            let (aim_sn, aim_cs) = aim.sin_cos();
             let at = spell.at();
             let white = matches!(spell, Caster::White(_));
             *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;
@@ -3523,11 +3634,12 @@ impl Meadow {
                     scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 30.0 + 40.0 * ((phase - times[2]) * 2.0).min(1.0), strength: -0.7 });
                 }
             } else if phase > times[1] && phase < times[2] {
-                scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0, at[1]], radius: 34.0, strength: -0.6 });
+                scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0 * aim_cs, at[1] + 14.0 * aim_sn], radius: 34.0, strength: -0.6 });
             } else if phase >= times[2] && phase < times[3] + 0.3 {
                 let reach = ((phase - times[2]) * 5.0).min(1.0);
                 for k in 1..=5 {
-                    let p = [at[0] + 8.0 + k as f32 * 22.0 * reach, at[1]];
+                    let along = 8.0 + k as f32 * 22.0 * reach;
+                    let p = [at[0] + along * aim_cs, at[1] + along * aim_sn];
                     // (a force, not a body: the plants lean away but none is trodden flat or seen through)
                     scene.pushers.push(susuki::scene::Pusher { pos: p, radius: 20.0 + 3.0 * k as f32, strength: -1.0 });
                     mobs.push(p);
@@ -3535,7 +3647,7 @@ impl Meadow {
             }
             let lead = if white || self.player.as_ref().is_some_and(|p| p.busy.is_none()) { 0.0 } else if let Caster::Monk(m) = spell { m.at[0] + MonkCast::LEAP * 0.5 - at[0] } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
             let quick = if self.player.is_some() { 5.0 } else { 3.0 };
-            self.look = [self.look[0] + (at[0] + lead - self.look[0]) * (dt * quick).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * quick).min(1.0)];
+            self.look = [self.look[0] + (at[0] + lead * aim_cs - self.look[0]) * (dt * quick).min(1.0), self.look[1] + (at[1] + lead * aim_sn - self.look[1]) * (dt * quick).min(1.0)];
         }
         let l = self.land;
         let ground = |x: f32, y: f32| l.stand(x, y);
