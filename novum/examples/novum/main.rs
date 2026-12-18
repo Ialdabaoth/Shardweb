@@ -267,6 +267,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "sizes" => size_ladder(assets),
         "swing" => swing_show(assets),
         "cast" => cast_show(assets),
+        "monk" => monk_show(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -447,6 +448,145 @@ impl Play for Turntable {
     }
     fn focus(&self) -> [f32; 2] {
         [118.0, 118.0]
+    }
+}
+
+/// A strand of links (a braid, a sash) hung from a root on a figure: Verlet points, kept their gap apart, kept
+/// out of the body (a post of `body` px about the figure's axis, up to `top` slices) and off the ground.
+struct Strand {
+    objects: Vec<usize>,
+    size: Vec<f32>,
+    now: Vec<[f32; 3]>,
+    was: Vec<[f32; 3]>,
+    gap: f32,
+    body: f32,
+    top: f32,
+}
+
+impl Strand {
+    fn new(objects: Vec<usize>, size: &[f32], gap: f32, body: f32, top: f32) -> Strand {
+        let n = objects.len() + 1;
+        Strand { objects, size: size.to_vec(), now: vec![[0.0; 3]; n], was: vec![[0.0; 3]; n], gap, body, top }
+    }
+    fn step(&mut self, scene: &mut Scene, root: [f32; 3], axis: [f32; 2], turn: f32, spacing: f32, dt: f32) {
+        if self.now[0] == [0.0; 3] {
+            for (k, p) in self.now.iter_mut().enumerate() {
+                *p = [root[0], root[1], root[2] - k as f32 * self.gap];
+            }
+            self.was = self.now.clone();
+        }
+        self.now[0] = root;
+        self.was[0] = root;
+        for k in 1..self.now.len() {
+            let (p, q) = (self.now[k], self.was[k]);
+            self.was[k] = p;
+            self.now[k] = [p[0] + (p[0] - q[0]) * 0.955, p[1] + (p[1] - q[1]) * 0.955, p[2] + (p[2] - q[2]) * 0.955 - 170.0 * dt * dt];
+        }
+        for _ in 0..6 {
+            for k in 1..self.now.len() {
+                let (a, b) = (self.now[k - 1], self.now[k]);
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
+                let f = self.gap / l;
+                let mut c = [a[0] + d[0] * f, a[1] + d[1] * f, a[2] + d[2] * f];
+                // out of the body, off the ground
+                let (ox, oy) = (c[0] - axis[0], c[1] - axis[1]);
+                let r = (ox * ox + oy * oy).sqrt().max(1e-3);
+                if r < self.body && c[2] < self.top {
+                    c[0] = axis[0] + ox / r * self.body;
+                    c[1] = axis[1] + oy / r * self.body;
+                }
+                c[2] = c[2].max(self.size[k - 1]);
+                self.now[k] = c;
+            }
+        }
+        for (k, &o) in self.objects.iter().enumerate() {
+            let (a, b) = (self.now[k], self.now[k + 1]);
+            let m = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+            let obj = &mut scene.objects[o];
+            obj.pos = [m[0], m[1]];
+            obj.alt = (m[2] - self.size[k] - 1.0).max(0.0) * spacing;
+            obj.turn = turn;
+        }
+    }
+}
+
+/// The Monk's kata (people::monk_kata) from three sides, her braids and sashes hung as spring chains (Heph
+/// 2026-12-18: "a full chain physics pass on the monk and give me some martial arts moves").
+fn monk_show(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2]| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(objects.len() - 1)
+    };
+    let roots: Vec<[[f32; 3]; 4]> = (0..people::KATA_FRAMES).map(|k| people::monk_roots(&people::monk_kata(k))).collect();
+    let mut dancers = Vec::new();
+    for (n, face) in [0.0f32, 0.785, -1.571].iter().enumerate() {
+        let pos = [44.0 + n as f32 * 66.0, 70.0];
+        let obj = put("person-monk-kata", pos)?;
+        let mut strands = Vec::new();
+        for s in 0..4 {
+            let braid = s < 2;
+            let sizes: &[f32] = if braid { &people::BRAID } else { &people::SASH };
+            let mut links = Vec::new();
+            for k in 0..sizes.len() {
+                links.push(put(&format!("person-monk-{}-{k}", if braid { "braid" } else { "sash" }), pos)?);
+            }
+            strands.push(Strand::new(links, sizes, people::LINK_GAP, if braid { 5.5 } else { 4.5 }, if braid { 30.0 } else { 14.0 }));
+        }
+        dancers.push((obj, pos, *face, strands));
+    }
+    let mut scene = Scene::new(objects, [220.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.lights.push(Light { pos: [110.0, 60.0], radius: 110.0, colour: [1.0, 0.8, 0.6], strength: 0.5 });
+    scene.focus = [110.0, 46.0];
+    let spacing = app::tilted(40.0).1;
+    Ok(Setup { play: Some(Box::new(Kata { dancers, roots, t: 0.0, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+struct Kata {
+    dancers: Vec<(usize, [f32; 2], f32, Vec<Strand>)>,
+    roots: Vec<[[f32; 3]; 4]>,
+    t: f32,
+    spacing: f32,
+}
+
+impl Play for Kata {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        self.t += dt;
+        let (spin, lift) = people::kata_motion(self.t);
+        // roots eased from this frame's to the next, so the strands are led smoothly, not yanked ten times a second
+        let f = self.t * people::KATA_FPS;
+        let (k, u) = (f.floor() as usize % self.roots.len(), f.fract());
+        let next = (k + 1) % self.roots.len();
+        for (obj, pos, face, strands) in &mut self.dancers {
+            let turn = *face + spin;
+            let o = &mut scene.objects[*obj];
+            o.turn = turn;
+            o.alt = lift * self.spacing;
+            let (sn, cs) = turn.sin_cos();
+            for (s, strand) in strands.iter_mut().enumerate() {
+                let (a, b) = (self.roots[k][s], self.roots[next][s]);
+                let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+                let root = [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2] + lift];
+                strand.step(scene, root, *pos, turn, self.spacing, dt);
+            }
+        }
+    }
+    fn done(&self) -> bool {
+        self.t > 2.0 * people::KATA_FRAMES as f32 / people::KATA_FPS
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("the monk danced her kata twice in {:.1} s", self.t);
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        [110.0, 46.0]
     }
 }
 

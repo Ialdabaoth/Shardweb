@@ -190,6 +190,17 @@ fn main() {
         let s = |p: &people::Pose| people::grounded(&people::person(&look, p, &people::MID), 56, 56, 62).0;
         person(&format!("cast-{name}"), &(0..8).map(|k| s(&people::stance(name, k))).collect::<Vec<_>>(), 7, &glow, &mut out);
     }
+    // the Monk's kata, her braids and sashes left off (the game hangs them as spring chains of links)
+    let (kw, kh, kc) = people::KATA_SHEET;
+    person("monk-kata", &(0..people::KATA_FRAMES).map(|k| people::grounded(&people::person(&people::MONK, &people::monk_kata(k), &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), people::KATA_FPS as u32, &glow, &mut out);
+    for k in 0..people::BRAID.len() {
+        person(&format!("monk-braid-{k}"), &[people::link(true, k)], 8, &[], &mut out);
+        out.last_mut().unwrap()["shadowSlice"] = json!(1000);
+    }
+    for k in 0..people::SASH.len() {
+        person(&format!("monk-sash-{k}"), &[people::link(false, k)], 8, &[], &mut out);
+        out.last_mut().unwrap()["shadowSlice"] = json!(1000);
+    }
     person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet_at(40, 28, 20, 2)).collect::<Vec<_>>(), 8, &[], &mut out);
     out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     person("smith-mid-smash", &(0..10).map(|k| people::grounded(&people::smith_as(&people::smash(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);
