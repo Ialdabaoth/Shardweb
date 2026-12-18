@@ -507,6 +507,9 @@ pub const CHIBI: Build = Build { z: BODY_Z, xy: 1.0, shift: 1.0, detail: false }
 /// About four and a half heads on the same head (Heph 2026-12-18: twice the height, less chibi, new detail).
 pub const TALL: Build = Build { z: 1.95, xy: 1.32, shift: 2.2, detail: true };
 
+/// The middle ground (Heph 2026-12-18): about three and a half heads, about 48 px.
+pub const MID: Build = Build { z: 1.32, xy: 1.16, shift: 1.6, detail: true };
+
 impl Build {
     /// Where the head's middle sits.
     fn head(&self) -> V3 {
@@ -742,6 +745,36 @@ pub fn walk(k: usize) -> Pose {
     p.tail = false;
     // the hammer slung across her back, head up behind the left shoulder
     p.turn[TOOL] = SLUNG;
+    p
+}
+
+/// A ready stance, frame `k` of 6 (after the fighting-game references Heph gave: feet wide and turned out, knees
+/// bent, weight low and bouncing, the body turned three quarters with the head still facing us, one hand forward,
+/// the hammer resting back on the other shoulder).
+pub fn ready(k: usize) -> Pose {
+    let a = k as f32 / 6.0 * std::f32::consts::TAU;
+    let b = a.sin();
+    let mut p = Pose::default();
+    // the bounce: the knees pump, the chest follows a beat behind, the head and front hand last (overlap)
+    let late = (a - 0.9).sin();
+    let later = (a - 1.8).sin();
+    p.shift = [0.0, 0.0, -0.9 + 0.45 * b];
+    let bend = 0.42 - 0.12 * b;
+    p.turn[PELVIS] = [0.0, 0.0, 0.25];
+    p.turn[TORSO] = [-0.12 + 0.04 * late, 0.06, 0.3];
+    p.turn[HEAD] = [0.1 - 0.04 * later, -0.1, -0.5];
+    p.turn[THIGH_R] = [bend + 0.15, 0.6, 0.0];
+    p.turn[THIGH_L] = [bend - 0.1, -0.65, 0.0];
+    p.turn[SHIN_R] = [-2.0 * bend, -0.3, 0.0];
+    p.turn[SHIN_L] = [-2.0 * bend + 0.1, 0.33, 0.0];
+    p.turn[FOOT_R] = [bend - 0.1, -0.3, 0.5];
+    p.turn[FOOT_L] = [bend - 0.1, 0.32, -0.5];
+    // the front hand out, open, bobbing late; the hammer back over the right shoulder
+    p.turn[UPPER_L] = [0.95 + 0.06 * later, -0.25, 0.0];
+    p.turn[LOWER_L] = [0.75 + 0.1 * later, 0.0, 0.0];
+    p.turn[UPPER_R] = [-0.35, 0.45, 0.0];
+    p.turn[LOWER_R] = [2.1 + 0.05 * late, 0.0, 0.0];
+    p.turn[TOOL] = [2.3 + 0.06 * later, 0.0, 0.0];
     p
 }
 

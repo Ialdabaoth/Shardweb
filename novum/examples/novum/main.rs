@@ -384,17 +384,16 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
     let list: Vec<(&str, [f32; 2], f32, f32, f32, people::Bearing, people::Build)> = if both {
         // BEARING_SIZES: the chibi and the tall build side by side, each with both bearings
         vec![
-            ("person-smith-sassy", [40.0, 70.0], 10.0, 8.0, 1.0, people::SASSY, people::CHIBI),
-            ("person-smith-tall-sassy", [110.0, 70.0], 17.0, 8.0, 1.0, people::SASSY, people::TALL),
-            ("person-smith-timid", [180.0, 70.0], 20.0, 14.0, -1.0, people::TIMID, people::CHIBI),
-            ("person-smith-tall-timid", [250.0, 70.0], 30.0, 14.0, -1.0, people::TIMID, people::TALL),
+            ("person-smith-sassy", [45.0, 70.0], 10.0, 8.0, 1.0, people::SASSY, people::CHIBI),
+            ("person-smith-mid-sassy", [145.0, 70.0], 13.5, 8.0, 1.0, people::SASSY, people::MID),
+            ("person-smith-tall-sassy", [245.0, 70.0], 17.0, 8.0, 1.0, people::SASSY, people::TALL),
         ]
     } else {
         vec![("person-smith-sassy", [62.0, 64.0], 10.0, 8.0, 1.0, people::SASSY, people::CHIBI), ("person-smith-timid", [148.0, 64.0], 20.0, 14.0, -1.0, people::TIMID, people::CHIBI)]
     };
     for (id, centre, speed, fps, dir, bearing, build) in list {
         // the tail's root in each frame of the gait
-        let (w, c) = if build.detail { (52, 68) } else { (30, 36) };
+        let (w, c) = if build.z > 1.5 { (52, 68) } else if build.z > 1.0 { (42, 52) } else { (30, 36) };
         let roots: Vec<[f32; 3]> = (0..8)
             .map(|k| {
                 let pose = people::gait(k, &bearing);
@@ -409,6 +408,12 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
             locks.push(put(&format!("person-lock-{k}"), centre, 0.0)?);
         }
         walkers.push(Walker { obj, centre, speed, fps, dir, roots, chain: Chain::new(locks, people::LOCK_GAP) });
+    }
+    if both {
+        // each size in its ready stance, in the middle of its ring
+        for (id, x) in [("person-smith-ready", 45.0), ("person-smith-mid-ready", 145.0), ("person-smith-tall-ready", 245.0)] {
+            put(id, [x, 70.0], 0.0)?;
+        }
     }
     for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern", "grown-tuft"].iter().enumerate() {
         let _ = put(id, [22.0 + k as f32 * 42.0, 112.0 - (k % 2) as f32 * 6.0], k as f32);
@@ -439,7 +444,7 @@ struct Rings {
     focus: [f32; 2],
 }
 
-const BEARING_R: f32 = 24.0;
+const BEARING_R: f32 = 30.0;
 
 impl Play for Rings {
     fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {

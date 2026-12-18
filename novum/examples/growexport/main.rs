@@ -177,6 +177,13 @@ fn main() {
     person("smith-tall-idle", &(0..4).map(|k| tall(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
     person("smith-tall-sassy", &(0..8).map(|k| people::grounded(&people::smith_as(&people::gait(k, &people::SASSY), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("smith-tall-timid", &(0..8).map(|k| people::grounded(&people::smith_as(&people::gait(k, &people::TIMID), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 14, &glow, &mut out);
+    // the middle build, and a ready stance in every build
+    let mid = |p: &people::Pose| people::grounded(&people::smith_as(p, &people::MID), 42, 42, 52).0;
+    person("smith-mid", &[mid(&people::Pose::default())], 8, &glow, &mut out);
+    person("smith-mid-sassy", &(0..8).map(|k| mid(&people::gait(k, &people::SASSY))).collect::<Vec<_>>(), 8, &glow, &mut out);
+    person("smith-mid-ready", &(0..6).map(|k| mid(&people::ready(k))).collect::<Vec<_>>(), 9, &glow, &mut out);
+    person("smith-ready", &(0..6).map(|k| people::grounded(&people::smith(&people::ready(k)), 30, 30, 36).0).collect::<Vec<_>>(), 9, &glow, &mut out);
+    person("smith-tall-ready", &(0..6).map(|k| people::grounded(&people::smith_as(&people::ready(k), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 9, &glow, &mut out);
     // bearings (Heph 2026-12-18: heart): the same walk carried with sass, or timidly
     person("smith-sassy", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::SASSY)), 30, 30, 36).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("smith-timid", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::TIMID)), 30, 30, 36).0).collect::<Vec<_>>(), 14, &glow, &mut out);
