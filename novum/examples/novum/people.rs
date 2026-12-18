@@ -34,6 +34,40 @@ const MOUTH: [u8; 3] = [178, 92, 96];
 
 /// An anime face at sprite size: big eyes set low (a lash over three px of iris, darkest at the top, the light
 /// catching the outer top), blush under them, a mouth of one px. `iris`: dark, middle, light.
+/// The face at twice the detail: eyes five px wide and five tall with a two-px catchlight and a darker pupil,
+/// a lower lash, blush three px wide, a mouth of two, and brows in a deep tone of the hair (`brow`).
+pub fn anime_face2(iris: [[u8; 3]; 3], brow: [u8; 3]) -> Vec<(i32, i32, [u8; 3])> {
+    let brow = [brow[0] / 2, brow[1] / 2, brow[2] / 2];
+    let mut left: Vec<(i32, i32, [u8; 3])> = Vec::new();
+    for x in -8..=-5 {
+        left.push((x, 2, brow));
+    }
+    for x in -9..=-4 {
+        left.push((x, 0, LASH));
+    }
+    left.push((-10, 0, LASH));
+    left.push((-9, -1, LASH));
+    for (x, z, c) in [
+        (-8, -1, SHINE), (-7, -1, SHINE), (-6, -1, iris[0]), (-5, -1, iris[0]), (-4, -1, iris[0]),
+        (-8, -2, SHINE), (-7, -2, iris[0]), (-6, -2, iris[0]), (-5, -2, iris[0]), (-4, -2, iris[1]),
+        (-8, -3, iris[1]), (-7, -3, iris[0]), (-6, -3, LASH), (-5, -3, iris[0]), (-4, -3, iris[1]),
+        (-8, -4, iris[1]), (-7, -4, iris[1]), (-6, -4, iris[0]), (-5, -4, iris[1]), (-4, -4, iris[1]),
+        (-8, -5, iris[2]), (-7, -5, iris[2]), (-6, -5, iris[2]), (-5, -5, SHINE), (-4, -5, iris[2]),
+        (-7, -6, iris[0]), (-6, -6, iris[0]), (-5, -6, iris[0]),
+        (-10, -7, BLUSH), (-9, -7, BLUSH), (-8, -7, BLUSH),
+    ] {
+        left.push((x, z, c));
+    }
+    for e in left.iter_mut() {
+        e.0 += 1;
+    }
+    let mut f = left.clone();
+    f.extend(left.iter().map(|&(x, z, c)| (-1 - x, z, c)));
+    f.push((-1, -9, MOUTH));
+    f.push((0, -9, MOUTH));
+    f
+}
+
 pub fn anime_face(iris: [[u8; 3]; 3]) -> Vec<(i32, i32, [u8; 3])> {
     // the left eye (x from the middle line, which runs between px -1 and 0); the right is its mirror
     let left = [
@@ -247,6 +281,8 @@ pub struct Figure {
     pub parts: Vec<Part>,
     /// The face, painted on the front of the head: (x, z) from the head's middle, colour.
     pub face: Vec<(i32, i32, [u8; 3])>,
+    /// The face for twice as fine a sheet.
+    pub face2: Vec<(i32, i32, [u8; 3])>,
     pub head: V3,
 }
 
@@ -262,8 +298,14 @@ impl Figure {
 
     /// Into slices, w x h px and `count` slices, the figure's (0, 0) at the sheet's middle.
     pub fn sheet(&self, w: usize, h: usize, count: usize) -> Sheet {
+        self.sheet_at(w, h, count, 1)
+    }
+
+    /// The same at `res` voxels a unit (2: twice as fine, so the sheet sizes are in fine voxels).
+    pub fn sheet_at(&self, w: usize, h: usize, count: usize, res: usize) -> Sheet {
+        let r = res as f32;
         let mut s = Sheet::new(w, h, count);
-        let centre = |x: usize, y: usize, z: usize| [x as f32 + 0.5 - w as f32 * 0.5, y as f32 + 0.5 - h as f32 * 0.5, z as f32 + 0.5];
+        let centre = |x: usize, y: usize, z: usize| [(x as f32 + 0.5 - w as f32 * 0.5) / r, (y as f32 + 0.5 - h as f32 * 0.5) / r, (z as f32 + 0.5) / r];
         // who holds each voxel
         let mut mat: Vec<Option<Mat>> = vec![None; w * h * count];
         let mut holder: Vec<usize> = vec![0; w * h * count];
@@ -300,7 +342,7 @@ impl Figure {
                     // the normal of the part that holds the voxel, alone: each part is shaded as one simple form
                     // (one lit side, one shaded), not speckled by its neighbours
                     let part = &self.parts[holder[at(x as usize, y as usize, z as usize)]].shape;
-                    let e = 0.7;
+                    let e = 0.7 / r;
                     let n = unit([
                         part.d(add(p, [e, 0.0, 0.0])) - part.d(sub(p, [e, 0.0, 0.0])),
                         part.d(add(p, [0.0, e, 0.0])) - part.d(sub(p, [0.0, e, 0.0])),
@@ -330,15 +372,17 @@ impl Figure {
         }
         // the face: each of its px on the frontmost skin of the head there, and the px behind it (the camera looks
         // down on the face and sees both)
-        let (hx, hz) = ((self.head[0] + w as f32 * 0.5).floor() as i32, self.head[2].floor() as i32);
-        let back = (self.head[1] + h as f32 * 0.5) as i32;
+        let (hx, hz) = ((self.head[0] * r + w as f32 * 0.5).floor() as i32, (self.head[2] * r).floor() as i32);
+        let back = (self.head[1] * r + h as f32 * 0.5) as i32;
+        let face = if res >= 2 { &self.face2 } else { &self.face };
+        let up = FACE_UP * res as i32;
         // The camera looks down at about 40 degrees, so slices are drawn squashed together (three slices to about
         // two rows of screen): a face drawn one px a slice loses rows. Each row of the face is drawn over one and a
         // half slices instead, alternately two and one, which comes back to about one screen row each.
-        for &(u, v, c) in &self.face {
+        for &(u, v, c) in face {
             let x = hx + u;
-            let top = hz + FACE_UP + (v as f32 * 1.5).round() as i32;
-            let bottom = hz + FACE_UP + ((v - 1) as f32 * 1.5).round() as i32 + 1;
+            let top = hz + up + (v as f32 * 1.5).round() as i32;
+            let bottom = hz + up + ((v - 1) as f32 * 1.5).round() as i32 + 1;
             for z in bottom.min(top)..=top {
                 if let Some(y) = (back..h as i32).rev().find(|&y| get(x, y, z).is_some()) {
                     for b in 0..2 {
@@ -528,7 +572,8 @@ pub fn smith(pose: &Pose) -> Figure {
         })
         .collect();
     let face = anime_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]]);
-    Figure { parts, face, head: moves[HEAD].apply(new_head) }
+    let face2 = anime_face2([[34, 84, 74], [56, 138, 104], [128, 204, 156]], [222, 120, 96]);
+    Figure { parts, face, face2, head: moves[HEAD].apply(new_head) }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).

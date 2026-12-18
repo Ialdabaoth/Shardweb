@@ -313,17 +313,24 @@ fn people_lineup(assets: &Assets) -> Result<Setup, String> {
         objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(())
     };
-    put("swordsman-idle", [40.0, 60.0], 0.0)?;
-    for (k, turn) in [0.0f32, 0.8, 1.57, 3.14].iter().enumerate() {
-        put("person-smith", [80.0 + k as f32 * 40.0, 60.0], *turn)?;
+    // PEOPLE_2X: the twice-as-fine Smith, everything placed twice as far apart (the 1x swordsman drawn twice as
+    // big, for size only)
+    let k2 = if std::env::var("PEOPLE_2X").is_ok() { 2.0 } else { 1.0 };
+    let smith = if k2 > 1.0 { "person-smith-2x" } else { "person-smith" };
+    put("swordsman-idle", [40.0 * k2, 60.0 * k2], 0.0)?;
+    for (k, turn) in [0.0f32, 0.785, 1.571, 3.142].iter().enumerate() {
+        put(smith, [(80.0 + k as f32 * 40.0) * k2, 60.0 * k2], *turn)?;
     }
-    for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern"].iter().enumerate() {
-        let _ = put(id, [30.0 + k as f32 * 52.0, 82.0], k as f32);
+    if k2 == 1.0 {
+        for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern"].iter().enumerate() {
+            let _ = put(id, [30.0 + k as f32 * 52.0, 82.0], k as f32);
+        }
     }
-    let mut scene = Scene::new(objects, [260.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
+    objects[0].scale = k2;
+    let mut scene = Scene::new(objects, [260.0 * k2, 120.0 * k2], None, susuki::effects::Effects::new(&assets.sprites));
     scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4));
-    scene.lights.push(Light { pos: [200.0, 70.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
-    scene.focus = [125.0, 55.0];
+    scene.lights.push(Light { pos: [200.0 * k2, 70.0 * k2], radius: 50.0 * k2, colour: [1.0, 0.7, 0.4], strength: 1.0 });
+    scene.focus = [125.0 * k2, 55.0 * k2];
     Ok(Setup { scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
