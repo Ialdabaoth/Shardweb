@@ -122,6 +122,10 @@ pub struct Slice {
 /// The slices of one sheet, bottom first.
 pub struct Sheet {
     pub slices: Vec<Slice>,
+    /// Its pixels that glow (the paint's emissive colours): their r, g, b summed (0..255 each), and how many.
+    pub glow: [f32; 4],
+    /// How many pixels each slice has, bottom first.
+    pub fill: Vec<u16>,
 }
 
 #[allow(dead_code)]
@@ -319,7 +323,10 @@ fn pack_sheet(
     let (hw, hh) = ((w / 2) as i32, (h / 2) as i32);
     let mut slices = Vec::with_capacity(count as usize);
     let mut reach = 0f32;
+    let mut glow = [0f32; 4];
+    let mut fill = Vec::with_capacity(count as usize);
     for z in 0..count {
+        let mut filled = 0u32;
         let at = |x: u32, y: u32| ((y * sw + z * w + x) * 4) as usize;
         let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
         for y in 0..h {
@@ -334,6 +341,7 @@ fn pack_sheet(
         }
         if x1 == 0 {
             slices.push(Slice::default());
+            fill.push(0);
             continue;
         }
         let (bw, bh) = (x1 - x0, y1 - y0);
@@ -346,6 +354,10 @@ fn pack_sheet(
                 }
                 let c = [px[s], px[s + 1], px[s + 2]];
                 let lamp = emissive.contains(&c) as u8;
+                filled += 1;
+                if lamp != 0 {
+                    glow = [glow[0] + c[0] as f32, glow[1] + c[1] as f32, glow[2] + c[2] as f32, glow[3] + 1.0];
+                }
                 let b = blink.iter().position(|b| b.c == c).map_or(0, |i| i as u8 + 1);
                 let d = (((ay + y) * ATLAS_W + ax + x) * 4) as usize;
                 packer.data[d..d + 3].copy_from_slice(&c);
@@ -359,9 +371,10 @@ fn pack_sheet(
             let (dx, dy) = (cx as f32 - hw as f32, cy as f32 - hh as f32);
             reach = reach.max((dx * dx + dy * dy).sqrt());
         }
+        fill.push(filled.min(65535) as u16);
         slices.push(Slice { x: ax as u16, y: ay as u16, w: bw as u16, h: bh as u16, ox: (x0 as i32 - hw) as i16, oy: (y0 as i32 - hh) as i16 });
     }
-    Ok((Sheet { slices }, reach))
+    Ok((Sheet { slices, glow, fill }, reach))
 }
 
 /// Loads the objects from `dir` and the flat sprites from `sprites` (a folder holding a `sprites.json`), or from

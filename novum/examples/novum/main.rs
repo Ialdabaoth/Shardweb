@@ -910,12 +910,15 @@ impl Volume {
             (h & 0xFFFF) as f32 / 65536.0
         };
         let tick = (self.time * 12.0) as u32;
+        // what is drawn is the fields under a 3D gaussian blur (Heph 2026-12-18), so a body of flame, smoke or
+        // mist has a soft skin and smooth bands of colour, not the grain of single cells
+        let (soft_d, soft_h) = (self.blurred(&self.dense), self.blurred(&self.heat));
         for z in 0..self.n[2] {
             for y in 0..self.n[1] {
                 for x in 0..self.n[0] {
                     let i = self.at(x, y, z);
-                    let (d, h) = (self.dense[i], self.heat[i]);
-                    if d < 0.14 {
+                    let (d, h) = (soft_d[i], soft_h[i]);
+                    if d < 0.11 {
                         continue;
                     }
                     let p = [self.origin[0] + (x as f32 + 0.5) * self.cell, self.origin[1] + (y as f32 + 0.5) * self.cell, (z as f32 + 0.2) * self.cell];
@@ -964,6 +967,30 @@ impl Volume {
                 None => ob.pos = AWAY,
             }
         }
+    }
+    /// A field under a gaussian blur in all three directions (two passes of 1 2 1 each way: sigma about a cell).
+    fn blurred(&self, f: &[f32]) -> Vec<f32> {
+        let n = self.n;
+        let step = [1usize, n[0], n[0] * n[1]];
+        let mut a = f.to_vec();
+        let mut b = vec![0.0; f.len()];
+        for _ in 0..2 {
+            for axis in 0..3 {
+                for z in 0..n[2] {
+                    for y in 0..n[1] {
+                        for x in 0..n[0] {
+                            let i = (z * n[1] + y) * n[0] + x;
+                            let k = [x, y, z][axis];
+                            let lo = if k > 0 { a[i - step[axis]] } else { 0.0 };
+                            let hi = if k + 1 < n[axis] { a[i + step[axis]] } else { 0.0 };
+                            b[i] = (lo + 2.0 * a[i] + hi) * 0.25;
+                        }
+                    }
+                }
+                std::mem::swap(&mut a, &mut b);
+            }
+        }
+        a
     }
     /// How much heat there is, and where its middle is (world px): for the light it throws.
     fn glow(&self) -> (f32, [f32; 2]) {
@@ -1477,6 +1504,9 @@ impl Play for Duet {
     fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
         scene.lights.clear();
         self.bless.step(scene, dt);
+        if scene.glow.is_none() && std::env::var("GLOW").map_or(true, |v| v != "0") {
+            scene.glow = Some(Box::default());
+        }
         self.spell.step(scene, dt);
     }
     fn done(&self) -> bool {
@@ -2261,6 +2291,9 @@ impl Play for Meadow {
             scene.lights.clear();
             // a spell's light shows at noon too
             scene.lamps_by_day = 1.0;
+            if scene.glow.is_none() && std::env::var("GLOW").map_or(true, |v| v != "0") {
+                scene.glow = Some(Box::default());
+            }
             spell.step(scene, dt);
             let at = spell.at;
             *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;

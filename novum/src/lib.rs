@@ -21,6 +21,7 @@ pub mod assets;
 pub mod collide;
 pub mod effects;
 pub mod files;
+pub mod glow;
 pub mod level;
 pub mod pad;
 pub mod render;

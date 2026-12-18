@@ -29,6 +29,7 @@ struct Globals {
   weather: vec4<f32>,     // rain 0..1, fog 0..1, dither pattern 0 noise / 2 coarse / 4 fine, steps in a light
   sight: vec4<f32>,       // Scene::sight: cell size in world px, 1 when on, knee height of stub walls in slices
   mood: vec4<f32>,        // on, warmth 0..1, contact shadow 0..1, ambient left in shade
+  grid: vec4<f32>,        // the light grid (glow.rs): world px of its corner x, y, the slice its floor is at, 1 when on
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var colour_tex: texture_2d<f32>;
@@ -38,6 +39,7 @@ struct Globals {
 @group(0) @binding(5) var glow_tex: texture_2d<f32>;   // effects that shine: their colour
 @group(0) @binding(6) var ramps_tex: texture_2d<f32>;  // colour ramps, 4 px a row, darkest first; row 0 unused
 @group(0) @binding(7) var sun_map: texture_depth_2d;
+@group(0) @binding(9) var grid_tex: texture_2d<f32>;    // the light grid: its layers side by side; rgb = how far each colour still reaches / 128 px
 @group(0) @binding(8) var sight_tex: texture_2d<u32>;   // Scene::sight: cap, state (0 hidden, 1 in sight, 2 remembered)    // the sun's view: highest slice on each sunbeam (see sun_mapped)
 
 // Lit by normals: a slice pixel whose sheet came with normals carries its normal on screen in info.b and its ramp and
@@ -249,6 +251,29 @@ fn meadow_at(w: vec2<f32>) -> vec3<f32> {
 
 // The ground under a screen pixel, 0..255: one flat colour, city blocks and streets, or a meadow, drawn from the
 // world position.
+// The light grid (glow.rs): GRID_N cells of GRID_CELL px a side, GRID_L layers of GRID_LAYER slices.
+const GRID_N: i32 = 128;
+const GRID_L: i32 = 12;
+const GRID_CELL: f32 = 4.0;
+const GRID_LAYER: f32 = 8.0;
+
+fn grid_cell(c: vec3<i32>) -> vec3<f32> {
+  if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= GRID_N || c.y >= GRID_N || c.z >= GRID_L) { return vec3<f32>(0.0); }
+  return textureLoad(grid_tex, vec2<i32>(c.z * GRID_N + c.x, c.y), 0).rgb;
+}
+
+// The light at a point given in cells, smoothed between the eight cells about it: px of reach left, per colour.
+fn grid_at(q: vec3<f32>) -> vec3<f32> {
+  let f = q - vec3<f32>(0.5);
+  let c = vec3<i32>(floor(f));
+  let t = f - floor(f);
+  let x00 = mix(grid_cell(c), grid_cell(c + vec3<i32>(1, 0, 0)), t.x);
+  let x10 = mix(grid_cell(c + vec3<i32>(0, 1, 0)), grid_cell(c + vec3<i32>(1, 1, 0)), t.x);
+  let x01 = mix(grid_cell(c + vec3<i32>(0, 0, 1)), grid_cell(c + vec3<i32>(1, 0, 1)), t.x);
+  let x11 = mix(grid_cell(c + vec3<i32>(0, 1, 1)), grid_cell(c + vec3<i32>(1, 1, 1)), t.x);
+  return mix(mix(x00, x10, t.y), mix(x01, x11, t.y), t.z) * 128.0;
+}
+
 fn world_at(p: vec2<f32>) -> vec2<f32> {
   let r = vec2<f32>(p.x - g.view.x * 0.5 - g.shake.x, (p.y - g.view.y * 0.5 - g.shake.y) / g.view.z);
   return floor(g.cam.xy + vec2<f32>(r.x * g.cam.z + r.y * g.cam.w, -r.x * g.cam.w + r.y * g.cam.z));
@@ -535,7 +560,7 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
     let plain = out;
     out = out * g.grade_mul.rgb + g.grade_add.rgb;
     let count = i32(g.grade_add.w);
-    if (count > 0) {
+    if (count > 0 || g.grid.w > 0.5) {
       var at = pos.xy;
       if (object) { at.y += f32(me.r); }
       let w = world_at(at);
@@ -559,6 +584,32 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
           lamp_lit += g.light_col[i].rgb * a * in_ramp(me4.a, lit_amount(n, to, me4.a), plain);
         }
         share += a;
+      }
+      if (g.grid.w > 0.5) {
+        // the light grid: read a cell's width off the surface, the way it faces (inside a solid thing it is dark)
+        let turned = vec3<f32>(n.x * g.cam.z + n.y * g.cam.w, -n.x * g.cam.w + n.y * g.cam.z, n.z);
+        let q = vec3<f32>((w - g.grid.xy) / GRID_CELL, (f32(me.r) - g.grid.z + 5.0) / GRID_LAYER) + turned * vec3<f32>(1.0, 1.0, 0.6);
+        let reach = grid_at(q);
+        let most = max(reach.r, max(reach.g, reach.b));
+        if (most > 0.5) {
+          // brightness from the reach left, in steps; the colour is whatever channels got this far
+          let e = pow(most / 56.0, 1.5);
+          let a = min(floor(e * g.weather.w + 0.5 + (speck - 0.5) * select(0.6, MELT, ordered)) / g.weather.w, 1.1);
+          let col = reach / most;
+          lit_by += col * a;
+          if (normal && object) {
+            // it comes from where the grid is brighter
+            let c = vec3<i32>(floor(q));
+            let lum = vec3<f32>(0.4, 0.4, 0.2);
+            let grad = vec3<f32>(
+              dot(grid_cell(c + vec3<i32>(1, 0, 0)) - grid_cell(c - vec3<i32>(1, 0, 0)), lum),
+              dot(grid_cell(c + vec3<i32>(0, 1, 0)) - grid_cell(c - vec3<i32>(0, 1, 0)), lum),
+              dot(grid_cell(c + vec3<i32>(0, 0, 1)) - grid_cell(c - vec3<i32>(0, 0, 1)), lum)) + vec3<f32>(0.0, 0.0, 0.004);
+            let to = normalize(vec3<f32>(grad.x * g.cam.z - grad.y * g.cam.w, grad.x * g.cam.w + grad.y * g.cam.z, grad.z));
+            lamp_lit += col * a * in_ramp(me4.a, lit_amount(n, to, me4.a), plain);
+          }
+          share += a;
+        }
       }
       if (share > 0.0) {
         let a = min(share, 1.0);

@@ -404,6 +404,9 @@ pub struct Scene {
     /// How much the lamps shine however light the sky is (0..1): by day they are lost in the daylight (0), but
     /// under rock there is no daylight to lose them in (a cavern sets 1 while one is inside).
     pub lamps_by_day: f32,
+    /// The light grid (`glow::LightGrid`): when set, everything that glows lights what is near it and solid
+    /// things block that light; `lights` pour into it too and are not drawn as lamps.
+    pub glow: Option<Box<crate::glow::LightGrid>>,
     /// Ground with height under everything (see `Terrain`); the renderer is given it once, as the scene is made.
     pub terrain: Option<Terrain>,
     /// The sway test only: the object that `update` makes the one pusher follow.
@@ -547,6 +550,7 @@ impl Scene {
             cut: None,
             sight: None,
             lamps_by_day: 0.0,
+            glow: None,
             terrain: None,
             pusher_object: None,
             sprites: Vec::new(),

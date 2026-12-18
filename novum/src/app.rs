@@ -445,7 +445,7 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
     let mut lights = [[0f32; 4]; MAX_LIGHTS];
     let mut light_col = [[0f32; 4]; MAX_LIGHTS];
     let mut count = 0;
-    if lit && dark > 0.0 {
+    if lit && dark > 0.0 && scene.glow.is_none() {
         let far = |l: &crate::scene::Light| (l.pos[0] - cam.center[0]).powi(2) + (l.pos[1] - cam.center[1]).powi(2);
         let mut nearest: Vec<&crate::scene::Light> = scene.lights.iter().collect();
         if nearest.len() > MAX_LIGHTS {
@@ -477,6 +477,7 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
         wind2: [wind.gust_len, wind.gust_speed, scene.pushers.len().min(MAX_PUSHERS) as f32, scene.cut.map_or(0.0, |c| c.height.max(1.0))],
         pushers,
         blink,
+        grid: scene.glow.as_ref().map_or([0.0; 4], |g| g.globals()),
         sight: scene.sight.as_ref().map_or([1.0, 0.0, 0.0, 0.0], |s| [s.cell.max(0.01), 1.0, SIGHT_KNEE, s.fade.clamp(0.0, 1.0)]),
         mood: mood(),
     }
@@ -634,6 +635,11 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
             renderer.set_ui(&ui.quads);
         }
         if let Some(sight) = &scene.sight { renderer.set_sight(sight); }
+        if let Some(mut grid) = scene.glow.take() {
+            grid.step(assets, &scene, &cam, spacing);
+            renderer.set_light_grid(&grid.bytes);
+            scene.glow = Some(grid);
+        }
         renderer.draw(&globals(assets, &scene, &cam, args.lit, std::env::var("NO_OUTLINE").is_err()).with_outline(std::env::var("OUTLINE").ok().as_deref()), &instances, &solid, &effects, None);
         let t_sent = Instant::now();
         renderer.wait();
@@ -1091,6 +1097,11 @@ impl Demo {
             _ => return,
         };
         let view = texture.texture.create_view(&Default::default());
+        if let Some(mut grid) = self.scene.glow.take() {
+            grid.step(assets, &self.scene, &cam, tilted(self.tilt).1);
+            self.renderer.set_light_grid(&grid.bytes);
+            self.scene.glow = Some(grid);
+        }
         if let Some(sight) = &self.scene.sight { self.renderer.set_sight(sight); }
         self.renderer.draw(&globals(assets, &self.scene, &cam, self.lit, self.outline), &self.instances, &self.solid, &self.effects, Some((&view, self.scale < 1.0)));
         self.renderer.queue.present(texture);
