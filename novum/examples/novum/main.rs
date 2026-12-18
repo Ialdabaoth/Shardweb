@@ -264,6 +264,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "people" => people_lineup(assets),
         "peoplewalk" => people_walk(assets),
         "bearings" => bearings(assets),
+        "sizes" => size_ladder(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -367,6 +368,28 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     let spacing = app::tilted(40.0).1;
     let chain = Chain::new(locks, people::LOCK_GAP);
     Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0, chain, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// The size ladder (Heph 2026-12-18): tiny 16, small 32, medium 48, large 64, huge 96, giant 128 px tall, stood in
+/// a row. Stand-ins: the Smith's builds, scaled where no build of that size exists yet (tiny = the chibi at half
+/// size; huge and giant = the tall build enlarged).
+fn size_ladder(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Motion, Object};
+    let mut objects = Vec::new();
+    let mut x: f32 = 24.0;
+    for (id, px, native) in [("person-smith-ready", 16.0, 34.0), ("person-smith-ready", 32.0, 34.0), ("person-smith-mid-ready", 48.0, 48.0), ("person-smith-tall-ready", 64.0, 64.0), ("person-smith-tall-ready", 96.0, 64.0), ("person-smith-tall-ready", 128.0, 64.0)] {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        let scale: f32 = if f32::abs(px - native) < 3.0 { 1.0 } else { px / native };
+        x += px * 0.28;
+        objects.push(Object { tall: 1.0, def, paint: 0, pos: [x, 150.0], turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale });
+        x += px * 0.28 + 14.0;
+    }
+    let def = assets.def("swordsman-idle").ok_or("no swordsman")?;
+    objects.push(Object { tall: 1.0, def, paint: 0, pos: [10.0, 150.0], turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    let mut scene = Scene::new(objects, [x + 20.0, 200.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.focus = [(x + 20.0) * 0.5, 90.0];
+    Ok(Setup { scale: 3.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 /// Bearings (Heph 2026-12-18: "heart"): the same Smith walking two rings, one with sass (a slow hip-rolling strut),
