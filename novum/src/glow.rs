@@ -100,7 +100,7 @@ impl LightGrid {
     /// through the scene's objects and nothing more.
     pub fn step(&mut self, assets: &Assets, scene: &Scene, cam: &Camera, spacing: f32) {
         let spacing = spacing.max(0.25);
-        let clock = std::time::Instant::now();
+        let clock = web_time::Instant::now();
         let mut marks = [0f32; 4];
         self.changed = false;
         self.frame += 1;
@@ -333,7 +333,7 @@ impl LightGrid {
         self.drawn = tight;
         self.changed = true;
         marks[3] = clock.elapsed().as_secs_f32() * 1000.0;
-        if std::env::var("GLOW_TIME").is_ok() {
+        if crate::app::var("GLOW_TIME").is_ok() {
             eprintln!("GLOW shift {:.2} block+pour {:.2} spread {:.2} bytes {:.2} lit {:?}", marks[0], marks[1] - marks[0], marks[2] - marks[1], marks[3] - marks[2], self.lit.map(|(a, b)| (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1)));
         }
     }

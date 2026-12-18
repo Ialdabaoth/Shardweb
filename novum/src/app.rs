@@ -399,7 +399,7 @@ pub const SIGHT_KNEE: f32 = 8.0;
 
 /// The light's mood (warm sun, cool shade, contact shadows, ambient in shade): on unless MOOD=0; MOOD=w,ao,amb tunes it.
 fn mood() -> [f32; 4] {
-    match std::env::var("MOOD").ok().as_deref() {
+    match var("MOOD").ok().as_deref() {
         Some("0") => [0.0, 0.0, 0.0, 0.36],
         Some(v) => {
             let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -568,13 +568,16 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
     let warm = 20.min(frames / 2);
     let mut follower = scene.focus;
     let mut played = Vec::new();
+    // USED_LOG=file: the ids of every object the run looked up or put in the scene, one a line (tools that cut
+    // the assets down to what one scene needs read it)
+    let mut used = std::collections::BTreeSet::new();
     let mut ui = Ui::default();
     let mut sound = Sound::default();
     if args.wav.is_some() {
         sound.record();
     }
     // SOFT=k: the diorama lens (render.rs set_soft), the picture k times larger and softened; shots and films are of it
-    let soft = std::env::var("SOFT").ok().and_then(|v| v.parse::<u32>().ok()).filter(|k| *k > 1);
+    let soft = var("SOFT").ok().and_then(|v| v.parse::<u32>().ok()).filter(|k| *k > 1);
     if let Some(k) = soft {
         renderer.set_soft(k.min(6));
     }
@@ -640,7 +643,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
             if grid.changed { renderer.set_light_grid(&grid.bytes); }
             scene.glow = Some(grid);
         }
-        renderer.draw(&globals(assets, &scene, &cam, args.lit, std::env::var("NO_OUTLINE").is_err()).with_outline(std::env::var("OUTLINE").ok().as_deref()), &instances, &solid, &effects, None);
+        renderer.draw(&globals(assets, &scene, &cam, args.lit, var("NO_OUTLINE").is_err()).with_outline(var("OUTLINE").ok().as_deref()), &instances, &solid, &effects, None);
         let t_sent = Instant::now();
         renderer.wait();
         let t2 = Instant::now();
@@ -652,6 +655,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
             film.add(&renderer.read_picture(), beside)?;
         }
         let over = args.frames.is_none() && play.as_ref().is_some_and(|play| play.done());
+        used.extend(scene.objects.iter().map(|o| o.def));
         if n < warm && !over {
             continue;
         }
@@ -678,6 +682,11 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
     if let Some(path) = &args.wav {
         sound.save(path)?;
         println!("saved {}", path.display());
+    }
+    if let Ok(path) = var("USED_LOG") {
+        let mut ids: std::collections::BTreeSet<String> = used.iter().map(|d| assets.defs[*d].id.clone()).collect();
+        ids.extend(assets::looked_up());
+        std::fs::write(&path, ids.into_iter().collect::<Vec<_>>().join("\n")).map_err(|e| format!("{path}: {e}"))?;
     }
     let mut sorted = total.clone();
     sorted.sort_by(|a, b| a.total_cmp(b));
@@ -892,6 +901,8 @@ struct App<'a> {
     /// A browser hands over its GPU later, not at once: it is put here when it comes.
     #[cfg(target_arch = "wasm32")]
     waiting: std::rc::Rc<std::cell::RefCell<Option<Result<Gpu, String>>>>,
+    #[cfg(target_arch = "wasm32")]
+    skip: bool,
 }
 
 impl App<'_> {
@@ -926,6 +937,7 @@ impl App<'_> {
         config.format = formats.iter().copied().find(|f| f.remove_srgb_suffix() == *f).unwrap_or(config.format);
         config.present_mode = if self.args.vsync || cfg!(target_arch = "wasm32") { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         surface.configure(&device, &config);
+        let short_side = config.width.min(config.height);
         let info = adapter.get_info();
         println!("adapter: {} ({:?}), window format {:?}", info.name, info.backend, config.format);
         let mut renderer = make_renderer(&adapter, device, queue, &self.assets, Some(config.format), (64, 64))?;
@@ -966,8 +978,13 @@ impl App<'_> {
             tilt: self.args.tilt.unwrap_or(tilt),
             auto: tour,
             lit: self.args.lit,
-            outline: std::env::var("NO_OUTLINE").is_err(),
-            scale: self.args.scale.unwrap_or(scale).max(0.1),
+            outline: var("NO_OUTLINE").is_err(),
+            // PICTURE_SHORT=n: whole screen px to the picture px so that the picture's short side is about n px,
+            // whatever the screen (a phone page cannot know how many real px its canvas will get)
+            scale: match var("PICTURE_SHORT").ok().and_then(|v| v.parse::<f32>().ok()) {
+                Some(n) if self.args.scale.is_none() => (short_side as f32 / n.max(1.0)).round().max(1.0),
+                _ => self.args.scale.unwrap_or(scale).max(0.1),
+            },
             last: now,
             frame: 0,
             tally: (0, 0.0, now),
@@ -1123,6 +1140,11 @@ impl Demo {
                 "{title} | {status}{} objects, {} in view, {} slices | build {:.2} ms, GPU {:.2} ms | {:.0} fps | {} x {} px | tilt {:.0}",
                 self.scene.objects.len(), seen, self.instances.len(), self.tally.1 / n, self.gpu_ms, n / since, w, h, self.tilt
             ));
+            // a page with an element called "fps" is told how fast the game really runs
+            #[cfg(target_arch = "wasm32")]
+            if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("fps")) {
+                e.set_text_content(Some(&format!("{:.0} fps | {:.1} ms to build a frame | picture {} x {} px", n / since, self.tally.1 / n, w, h)));
+            }
             self.tally = (0, 0.0, Instant::now());
         }
     }
@@ -1180,6 +1202,17 @@ impl ApplicationHandler for App<'_> {
                         say(&e);
                         self.error = Some(e);
                     }
+                }
+            }
+            // HALF_RATE: every other frame the screen offers is let go by (30 frames a second on a 60 Hz screen),
+            // for phones that run hot
+            if self.demo.is_some() && var("HALF_RATE").is_ok() {
+                self.skip = !self.skip;
+                if self.skip {
+                    if let Some(demo) = &self.demo {
+                        demo.window.request_redraw();
+                    }
+                    return;
                 }
             }
             if let Some(demo) = &mut self.demo {
@@ -1382,6 +1415,26 @@ fn say(text: &str) {
     }
 }
 
+/// A setting from outside: an environment variable, or in a browser (which has none) what the page handed over
+/// with `set_vars`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn var(key: &str) -> Result<String, std::env::VarError> {
+    std::env::var(key)
+}
+#[cfg(target_arch = "wasm32")]
+pub fn var(key: &str) -> Result<String, std::env::VarError> {
+    VARS.with(|v| v.borrow().iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).ok_or(std::env::VarError::NotPresent))
+}
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static VARS: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// In a browser: the settings `var` will give from now on.
+#[cfg(target_arch = "wasm32")]
+pub fn set_vars(list: Vec<(String, String)>) {
+    VARS.with(|v| *v.borrow_mut() = list);
+}
+
 /// Runs the program in a browser page, in its canvas called "game". `pack` holds the assets and levels
 /// (`--pack` writes one). What follows the page's address is read as arguments: `?day=0.5&rain=1` is
 /// `--day 0.5 --rain 1`.
@@ -1393,10 +1446,17 @@ pub fn web(title: &str, pack: &[u8], make: Make<'static>) {
 /// `web` for a game that starts with `main_in`: `dir` is the same folder.
 #[cfg(target_arch = "wasm32")]
 pub fn web_in(dir: &str, title: &str, pack: &[u8], make: Make<'static>) {
+    let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
+    web_with(dir, title, pack, make, &query);
+}
+
+/// `web_in` with the arguments given (`day=0.5&rain=1`) instead of read from the page's address, for a page that
+/// cannot put them there.
+#[cfg(target_arch = "wasm32")]
+pub fn web_with(dir: &str, title: &str, pack: &[u8], make: Make<'static>, query: &str) {
     console_error_panic_hook::set_once();
     let start = || -> Result<(), String> {
         crate::files::mount(pack)?;
-        let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
         let mut list = Vec::new();
         for pair in query.trim_start_matches('?').split('&').filter(|p| !p.is_empty()) {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
@@ -1408,7 +1468,7 @@ pub fn web_in(dir: &str, title: &str, pack: &[u8], make: Make<'static>) {
         let args = parse_in(dir, list.into_iter(), "")?;
         let assets = assets::load(&args.assets, sprite_dir(&args).as_deref())?;
         let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
-        let app = App { title: title.to_string(), args, assets, make, demo: None, error: None, waiting: Default::default() };
+        let app = App { title: title.to_string(), args, assets, make, demo: None, error: None, waiting: Default::default(), skip: false };
         use winit::platform::web::EventLoopExtWebSys;
         event_loop.spawn_app(app);
         Ok(())

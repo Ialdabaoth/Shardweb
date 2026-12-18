@@ -370,7 +370,7 @@ pub fn grow(land: &Land, years: u32) -> Ecology {
     for _ in 0..years {
         f.step();
     }
-    if std::env::var("ECO_DEBUG").is_ok() {
+    if susuki::app::var("ECO_DEBUG").is_ok() {
         f.debug();
     }
     let (floor_light, herbs, sward) = (f.floor_light(), f.herbs(), f.sward());

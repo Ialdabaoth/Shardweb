@@ -62,7 +62,7 @@ fn hash(x: i32, y: i32, s: u32) -> f32 {
 
 impl Land {
     pub fn load(path: &str) -> Result<Land, String> {
-        let b = std::fs::read(path).map_err(|e| format!("{path}: {e} (run cargo run --release --example genesis -- --export 7)"))?;
+        let b = susuki::files::read(std::path::Path::new(path)).map_err(|e| format!("{path}: {e} (run cargo run --release --example genesis -- --export 7)"))?;
         if b.len() < 32 || &b[0..4] != b"SHR2" {
             return Err(format!("{path}: not a shard, or an old one (run genesis --export again)"));
         }
@@ -71,7 +71,7 @@ impl Land {
         let (w, h, seed) = (u(4) as usize, u(8) as usize, u(12));
         let balance = [f(16), f(20), f(24), f(28), f(32)];
         let z = vec![0.0; w * h];
-        let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let env = |k: &str, d: f32| susuki::app::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         let mut l = Land { tile: env("LAND_TILE", TILE), hs: env("LAND_HS", HS), w, h, seed, balance, height: z.clone(), lake: z.clone(), flags: vec![0; w * h], stage: vec![0; w * h], tree: vec![0; w * h], warm: z.clone(), wet: z.clone(), soil: z.clone(), wind: z.clone(), sun: z };
         for i in 0..w * h {
             let o = 36 + i * 20;
@@ -97,7 +97,7 @@ impl Land {
                 }
             }
         }
-        if std::env::var("LEDGES").map_or(true, |v| v != "0") {
+        if susuki::app::var("LEDGES").map_or(true, |v| v != "0") {
             l.ledges();
         }
         Ok(l)

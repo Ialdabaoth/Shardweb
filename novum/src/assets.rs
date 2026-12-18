@@ -255,8 +255,19 @@ pub struct Assets {
     pub sprites: SpriteSet,
 }
 
+static LOOKED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// Every id `Assets::def` has been asked for so far.
+pub fn looked_up() -> Vec<String> {
+    LOOKED.lock().map(|s| s.iter().cloned().collect()).unwrap_or_default()
+}
+
 impl Assets {
     pub fn def(&self, id: &str) -> Option<usize> {
+        if let Ok(mut seen) = LOOKED.lock() {
+            if !seen.contains(id) {
+                seen.insert(id.to_string());
+            }
+        }
         self.defs.iter().position(|d| d.id == id)
     }
 

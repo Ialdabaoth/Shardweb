@@ -122,7 +122,7 @@ impl Insects {
                 let paint = (hash(seed, 9) * habit.paints as f32) as usize % habit.paints as usize;
                 objects.push(Object { tall: 1.0,
                     def, paint, pos: home, turn: 0.0, alt: 0.0, phase: hash(seed, 5) * 3.0, motion: Motion::Free, sway: Some(0.0),
-                    flash: 0.0, solid: None, scale: std::env::var("BUG_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0),
+                    flash: 0.0, solid: None, scale: susuki::app::var("BUG_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0),
                 });
                 bugs.push(Bug {
                     kind, obj: objects.len() - 1, home, seed, leg: (home, home, 0.0, 0.0, 0.0), legs: 0, blink: hash(seed, 6) * 6.283,

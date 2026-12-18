@@ -305,9 +305,9 @@ fn lightlab(assets: &Assets) -> Result<Setup, String> {
     let world = [360.0, 270.0];
     let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
     scene.lights.push(Light { pos: [180.0, 140.0], radius: 160.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.65));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.65));
     // DAY_SECS: let the sun move (for filming the shadows round)
-    scene.day_secs = std::env::var("DAY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    scene.day_secs = susuki::app::var("DAY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     scene.focus = [180.0, 140.0];
     Ok(Setup { scale: 3.0, tilt: 40.0, ..Setup::new(scene) })
 }
@@ -324,11 +324,11 @@ fn people_lineup(assets: &Assets) -> Result<Setup, String> {
     };
     // PEOPLE_2X: the twice-as-fine Smith, everything placed twice as far apart (the 1x swordsman drawn twice as
     // big, for size only)
-    let k2 = if std::env::var("PEOPLE_2X").is_ok() { 2.0 } else { 1.0 };
-    let id = std::env::var("PEOPLE_ID").unwrap_or_else(|_| "person-smith".into());
+    let k2 = if susuki::app::var("PEOPLE_2X").is_ok() { 2.0 } else { 1.0 };
+    let id = susuki::app::var("PEOPLE_ID").unwrap_or_else(|_| "person-smith".into());
     let smith = if k2 > 1.0 { "person-smith-2x" } else { id.as_str() };
     put("swordsman-idle", [40.0 * k2, 60.0 * k2], 0.0)?;
-    let ids: Vec<String> = std::env::var("PEOPLE_IDS").map(|v| v.split(',').map(String::from).collect()).unwrap_or_default();
+    let ids: Vec<String> = susuki::app::var("PEOPLE_IDS").map(|v| v.split(',').map(String::from).collect()).unwrap_or_default();
     for (k, turn) in [0.0f32, 0.785, 1.571, 3.142].iter().enumerate() {
         let (one, turn) = if ids.len() == 4 { (ids[k].as_str(), 0.0) } else { (smith, *turn) };
         put(one, [(80.0 + k as f32 * 40.0) * k2, 60.0 * k2], turn)?;
@@ -340,7 +340,7 @@ fn people_lineup(assets: &Assets) -> Result<Setup, String> {
     }
     objects[0].scale = k2;
     let mut scene = Scene::new(objects, [260.0 * k2, 120.0 * k2], None, susuki::effects::Effects::new(&assets.sprites));
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4));
     scene.lights.push(Light { pos: [200.0 * k2, 70.0 * k2], radius: 50.0 * k2, colour: [1.0, 0.7, 0.4], strength: 1.0 });
     scene.focus = [125.0 * k2, 55.0 * k2];
     Ok(Setup { scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
@@ -369,7 +369,7 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
         let _ = put(id, [30.0 + k as f32 * 37.0, 108.0 - (k % 2) as f32 * 80.0], k as f32);
     }
     let mut scene = Scene::new(objects, [200.0, 130.0], None, susuki::effects::Effects::new(&assets.sprites));
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
     scene.lights.push(Light { pos: [170.0, 70.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
     scene.focus = [110.0, 62.0];
     let spacing = app::tilted(40.0).1;
@@ -417,7 +417,7 @@ fn cast_show(assets: &Assets) -> Result<Setup, String> {
     scene.lights.push(Light { pos: [118.0, 110.0], radius: 150.0, colour: [1.0, 0.8, 0.6], strength: 0.4 });
     scene.lights.push(Light { pos: [bm[0] + 8.0, bm[1] + 4.0], radius: 26.0, colour: [0.5, 1.0, 0.9], strength: 0.9 });
     scene.focus = [118.0, 118.0];
-    let turning = std::env::var("CAST_TURN").map_or(true, |v| v != "0");
+    let turning = susuki::app::var("CAST_TURN").map_or(true, |v| v != "0");
     Ok(Setup { play: Some(Box::new(Turntable { t: 0.0, n: names.len(), turning, strands, monk_roots, spacing: app::tilted(40.0).1 })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
@@ -436,7 +436,7 @@ impl Play for Turntable {
     }
     fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
         self.t += dt;
-        if let Some(turn) = std::env::var("CAST_ANGLE").ok().and_then(|v| v.parse::<f32>().ok()) {
+        if let Some(turn) = susuki::app::var("CAST_ANGLE").ok().and_then(|v| v.parse::<f32>().ok()) {
             for o in scene.objects.iter_mut().take(self.n) {
                 o.turn = turn;
             }
@@ -849,7 +849,7 @@ impl Volume {
     }
     /// A mark on the ground, unless one lies near already.
     fn mark(&mut self, at: [f32; 2], size: f32) {
-        if std::env::var("MARKS").is_err() && self.laid.len() < self.marks.len() && self.laid.iter().all(|m| (m.0[0] - at[0]).powi(2) + (m.0[1] - at[1]).powi(2) > 196.0) {
+        if susuki::app::var("MARKS").is_err() && self.laid.len() < self.marks.len() && self.laid.iter().all(|m| (m.0[0] - at[0]).powi(2) + (m.0[1] - at[1]).powi(2) > 196.0) {
             self.laid.push((at, size, 0.0, self.kind));
         }
     }
@@ -1471,7 +1471,7 @@ impl Spell {
         let source = (fire && blasting).then_some([mouth[0], mouth[1], AXIS_Z]);
         let m = [mouth[0], mouth[1], AXIS_Z];
         self.fire.step(dt.min(0.034), kind, source, m);
-        if std::env::var("FIRE_DEBUG").is_ok() && (self.t * 60.0) as usize % 10 == 0 {
+        if susuki::app::var("FIRE_DEBUG").is_ok() && (self.t * 60.0) as usize % 10 == 0 {
             let f = &self.fire;
             let far = (0..f.n[0]).rev().find(|&x| (0..f.n[1]).any(|y| (0..f.n[2]).any(|z| f.dense[f.at(x, y, z)] > 0.2)));
             eprintln!("T {:.2} t {:.2} kind {} src {} push {:.2} far {:?} glow {:.1} laid {} m {:?}", self.t, t, kind, source.is_some(), f.push, far, f.glow().0, f.laid.len(), m);
@@ -1540,7 +1540,7 @@ impl Bless {
         let roots = (0..people::CAST_FRAMES).map(|k| people::bless_roots(&people::bless_kata(k))).collect();
         let n = petals.len();
         let vol = Volume::around(assets, objects, at)?;
-        let only = std::env::var("WM_SPELL").ok().and_then(|v| v.parse().ok());
+        let only = susuki::app::var("WM_SPELL").ok().and_then(|v| v.parse().ok());
         Ok(Bless { at, mage, strands, floor, halo, pillar, petals, roots, t: 0.0, spacing: app::tilted(40.0).1, seed: 99, motes: vec![[0.0, 0.0, -1.0]; n], vol, only })
     }
     fn rnd(&mut self) -> f32 {
@@ -1716,7 +1716,7 @@ impl Play for Duet {
     fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
         scene.lights.clear();
         self.bless.step(scene, dt);
-        if scene.glow.is_none() && std::env::var("GLOW").map_or(true, |v| v != "0") {
+        if scene.glow.is_none() && susuki::app::var("GLOW").map_or(true, |v| v != "0") {
             scene.glow = Some(Box::default());
         }
         self.spell.step(scene, dt);
@@ -2540,7 +2540,7 @@ impl MonkCast {
 /// The Smith's hammer swing, from four sides at once (SWING_ID picks another object).
 fn swing_show(assets: &Assets) -> Result<Setup, String> {
     use susuki::scene::{Light, Motion, Object};
-    let id = std::env::var("SWING_ID").unwrap_or_else(|_| "person-smith-mid-swing".into());
+    let id = susuki::app::var("SWING_ID").unwrap_or_else(|_| "person-smith-mid-swing".into());
     let def = assets.def(&id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
     let mut objects = Vec::new();
     for (k, turn) in [0.0f32, 0.785, 1.571, 3.142].iter().enumerate() {
@@ -2586,7 +2586,7 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
         Ok(objects.len() - 1)
     };
     let mut walkers = Vec::new();
-    let both = std::env::var("BEARING_SIZES").is_ok();
+    let both = susuki::app::var("BEARING_SIZES").is_ok();
     let list: Vec<(&str, [f32; 2], f32, f32, f32, people::Bearing, people::Build)> = if both {
         // BEARING_SIZES: the chibi and the tall build side by side, each with both bearings
         vec![
@@ -2626,7 +2626,7 @@ fn bearings(assets: &Assets) -> Result<Setup, String> {
     }
     let wide = if both { 290.0 } else { 210.0 };
     let mut scene = Scene::new(objects, [wide, 130.0], None, susuki::effects::Effects::new(&assets.sprites));
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.45));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.45));
     scene.lights.push(Light { pos: [wide * 0.5, 40.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 0.6 });
     scene.focus = [wide * 0.5, 52.0];
     let spacing = app::tilted(40.0).1;
@@ -2770,7 +2770,7 @@ impl Play for RingWalk {
         let dir = [a.cos(), -a.sin()];
         let turn = susuki::scene::facing(dir);
         let step = std::f32::consts::FRAC_PI_4;
-        o.turn = if std::env::var("WALK_FREE").is_ok() { turn } else { (turn / step).round() * step };
+        o.turn = if susuki::app::var("WALK_FREE").is_ok() { turn } else { (turn / step).round() * step };
         // the tail's root, carried round with the body (and bobbing with the walk: down as the feet are apart)
         let (pos, turn) = (o.pos, o.turn);
         let frame = ((self.t * 10.0).floor() as usize) % 8;
@@ -2799,7 +2799,7 @@ impl Play for RingWalk {
 fn bug_meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     use susuki::scene::{Motion, Object};
     let mut setup = shard_view(assets, args)?;
-    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
+    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&susuki::app::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
     let spacing = app::tilted(setup.tilt).1;
     let scene = &mut setup.scene;
     let world = scene.world;
@@ -2818,7 +2818,7 @@ fn bug_meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
         y += 4.0;
     }
     // the stroll's middle: where flowers and water are both close, unless told
-    let centre = std::env::var("BUGS_AT").ok().and_then(|v| {
+    let centre = susuki::app::var("BUGS_AT").ok().and_then(|v| {
         let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
         (p.len() == 2).then(|| [p[0], p[1]])
     }).unwrap_or_else(|| {
@@ -2880,7 +2880,7 @@ fn bug_meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
 fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     use susuki::scene::{Motion, Object, Wind};
     let mut setup = shard_view(assets, args)?;
-    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
+    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&susuki::app::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
     let spacing = app::tilted(setup.tilt).1;
     let scene = &mut setup.scene;
     let world = scene.world;
@@ -2904,7 +2904,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     // the middle: open ground with water close by, few trees on it
     let tree_defs: Vec<usize> = ecology::TREES.iter().filter_map(|t| assets.def(t.id)).collect();
     let trees: Vec<[f32; 2]> = scene.objects.iter().filter(|o| tree_defs.contains(&o.def)).map(|o| o.pos).collect();
-    let centre = std::env::var("MEADOW_AT").ok().and_then(|v| {
+    let centre = susuki::app::var("MEADOW_AT").ok().and_then(|v| {
         let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
         (p.len() == 2).then(|| [p[0], p[1]])
     }).unwrap_or_else(|| {
@@ -3040,7 +3040,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     // MEADOW_CAST=1: the Black Mage stands in the meadow and casts (Heph: "lets see how a bm's spells look in
     // situ"); the grass is flattened along his blast, the bugs flee it, the camera stays on him
     let mut mage = None;
-    if std::env::var("MEADOW_CAST").is_ok() {
+    if susuki::app::var("MEADOW_CAST").is_ok() {
         let mut at = [centre[0] - 64.0, centre[1] + 34.0];
         for k in 0..60u32 {
             let p = [centre[0] - 64.0 + (rnd(k, 31) - 0.5) * 40.0, centre[1] + 34.0 + (rnd(k, 32) - 0.5) * 40.0];
@@ -3050,11 +3050,11 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             }
         }
         let first = scene.objects.len();
-        let spell = if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "monk") {
+        let spell = if susuki::app::var("MEADOW_CAST").is_ok_and(|v| v == "monk") {
             Caster::Monk(MonkCast::parts(assets, &mut scene.objects, [at[0] + 14.0, at[1]])?)
-        } else if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "rm") {
+        } else if susuki::app::var("MEADOW_CAST").is_ok_and(|v| v == "rm") {
             Caster::Red(RedCast::parts(assets, &mut scene.objects, [at[0] + 20.0, at[1]])?)
-        } else if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
+        } else if susuki::app::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
             Caster::White(Bless::parts(assets, &mut scene.objects, [at[0] + 44.0, at[1]])?)
         } else {
             Caster::Black(spell_parts(assets, &mut scene.objects, at)?)
@@ -3221,7 +3221,7 @@ impl Play for Meadow {
             scene.lights.clear();
             // a spell's light shows at noon too
             scene.lamps_by_day = 1.0;
-            if scene.glow.is_none() && std::env::var("GLOW").map_or(true, |v| v != "0") {
+            if scene.glow.is_none() && susuki::app::var("GLOW").map_or(true, |v| v != "0") {
                 scene.glow = Some(Box::default());
             }
             spell.step(scene, dt);
@@ -3447,8 +3447,8 @@ fn cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
 /// under each skylight, by the widest way. BIGCAVE (px, default 384) and BIGCAVE_HALLS must match the export.
 fn big_cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
     use susuki::scene::{Light, Motion, Object};
-    let n: usize = std::env::var("BIGCAVE").ok().and_then(|v| v.parse().ok()).unwrap_or(448);
-    let halls = std::env::var("BIGCAVE_HALLS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let n: usize = susuki::app::var("BIGCAVE").ok().and_then(|v| v.parse().ok()).unwrap_or(448);
+    let halls = susuki::app::var("BIGCAVE_HALLS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
     let rock = cave::Cave::big(7, n, halls);
     let tilt = args.tilt.unwrap_or(40.0);
     let spacing = app::tilted(tilt).1;
@@ -3582,7 +3582,7 @@ fn big_cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
     }
     let walker = put("swordsman-run", [0.0, 0.0], 0, 1.0)?;
     let mut scene = Scene::new(objects, [n as f32, n as f32], None, susuki::effects::Effects::new(&assets.sprites));
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
     scene.lights.push(Light { pos: [0.0, 0.0], radius: 64.0, colour: [1.0, 0.72, 0.42], strength: 1.0 });
     for (p, r) in &rock.skylights {
         scene.lights.push(Light { pos: *p, radius: r * 3.0 + 16.0, colour: [1.0, 0.96, 0.82], strength: 1.0 });
@@ -3593,7 +3593,7 @@ fn big_cave_walk(assets: &Assets, args: &Args) -> Result<Setup, String> {
         }
     }
     println!("big cavern {n} px: {} halls, {} skylights, {} caps, way {} waypoints", rock.halls.len(), rock.skylights.len(), caps.len(), path.len());
-    let reach = std::env::var("SIGHT_REACH").ok().and_then(|v| v.parse().ok()).unwrap_or(130.0);
+    let reach = susuki::app::var("SIGHT_REACH").ok().and_then(|v| v.parse().ok()).unwrap_or(130.0);
     let mut walk = CaveWalk { rock, path, leg: 0, pos: start, walker, spacing, pause: 0.0, seen: Vec::new(), memory: Vec::new(), in_sight: Vec::new(), sight_key: None, marks, reach };
     walk.place(&mut scene, 0.0, 0.0);
     scene.focus = walk.pos;
@@ -3615,7 +3615,7 @@ pub fn seeded_tall(p: [f32; 2]) -> f32 {
 /// --look X,Y; --size for the whole island).
 fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
     use susuki::scene::{Motion, Object};
-    let l = land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?;
+    let l = land::Land::load(&susuki::app::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?;
     let tilt = args.tilt.unwrap_or(40.0);
     let spacing = app::tilted(tilt).1;
     let world = l.world();
@@ -3635,7 +3635,7 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
             }
         }
     }
-    let years = std::env::var("ECO_YEARS").ok().and_then(|y| y.parse().ok()).unwrap_or(80);
+    let years = susuki::app::var("ECO_YEARS").ok().and_then(|y| y.parse().ok()).unwrap_or(80);
     let eco = ecology::grow(&l, years);
     let mut kinds = std::collections::BTreeMap::new();
     for (i, t) in eco.trees.iter().enumerate().filter(|(_, t)| t.height > 0.15) {
@@ -3694,7 +3694,7 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
     println!("shard {}: {:.0} x {:.0} px, balance {:?}; {} falls, {} lily pads, {} reeds", l.seed, world[0], world[1], l.balance, l.falls(4.0).len(), pads.len(), reeds.len());
     let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
     scene.terrain = Some(l.terrain(&assets.ramps, Some(&eco.floor_light)));
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.42));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.42));
     scene.focus = mid;
     Ok(Setup { scale: 2.0, tilt, ..Setup::new(scene) })
 }
@@ -3704,7 +3704,7 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
 /// years at TL_FRAMES frames a year; the camera turns slowly round the middle.
 fn timelapse(assets: &Assets, args: &Args) -> Result<Setup, String> {
     use susuki::scene::{Motion, Object};
-    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
+    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&susuki::app::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
     let tilt = args.tilt.unwrap_or(40.0);
     let spacing = app::tilted(tilt).1;
     let world = land.world();
@@ -3721,10 +3721,10 @@ fn timelapse(assets: &Assets, args: &Args) -> Result<Setup, String> {
     let ground = objects.len();
     let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
     scene.terrain = Some(land.terrain(&assets.ramps, None));
-    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.6));
+    scene.day = Some(susuki::app::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.6));
     scene.focus = [world[0] * 0.5, world[1] * 0.5];
-    let env = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let mut tl = Timelapse { forest: ecology::Forest::new(land), land, ground, spacing, frame: 0, per_year: env("TL_FRAMES", 5), years: env("TL_YEARS", 500), turn: std::env::var("TL_TURN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.012), centre: scene.focus };
+    let env = |k: &str, d: u32| susuki::app::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let mut tl = Timelapse { forest: ecology::Forest::new(land), land, ground, spacing, frame: 0, per_year: env("TL_FRAMES", 5), years: env("TL_YEARS", 500), turn: susuki::app::var("TL_TURN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.012), centre: scene.focus };
     tl.plant(&mut scene, assets);
     Ok(Setup { play: Some(Box::new(tl)), scale: 1.0, tilt, ..Setup::new(scene) })
 }
@@ -3841,11 +3841,11 @@ impl CaveWalk {
         scene.cut = None;
         // inside means under the rock: in a skylight's shaft or out on open ground the whole world is drawn, but
         // what was seen is still remembered
-        let inside = std::env::var("NO_SIGHT").is_err() && under && self.rock.in_cavern(self.pos);
+        let inside = susuki::app::var("NO_SIGHT").is_err() && under && self.rock.in_cavern(self.pos);
         // worked out again only when the walker steps into another cell (or the camera turns): what is in sight
         // does not flutter as they move within one
         let key = (self.pos[0].round() as i32, self.pos[1].round() as i32, (cam_angle * 16.0).round() as i32);
-        if std::env::var("SIGHT_TRACE").is_ok() && inside != scene.sight.is_some() {
+        if susuki::app::var("SIGHT_TRACE").is_ok() && inside != scene.sight.is_some() {
             println!("leg {} at {:?}: inside {inside}", self.leg, self.pos);
         }
         // under rock the lamps shine by day as by night, coming on as the eyes get used to the dark
@@ -3864,7 +3864,7 @@ impl CaveWalk {
                 s.fade = fade;
             }
         }
-        if let (Some(s), Ok(path), true) = (&scene.sight, std::env::var("SIGHT_DUMP"), self.leg == std::env::var("SIGHT_LEG").ok().and_then(|v| v.parse().ok()).unwrap_or(4)) {
+        if let (Some(s), Ok(path), true) = (&scene.sight, susuki::app::var("SIGHT_DUMP"), self.leg == susuki::app::var("SIGHT_LEG").ok().and_then(|v| v.parse().ok()).unwrap_or(4)) {
             let px: Vec<u8> = s.cells.iter().flat_map(|c| match c[1] { 1 => [c[0], 200, 60, 255], 2 => [40, 40, 120, 255], _ => [0, 0, 0, 255] }).collect();
             let _ = susuki::render::write_png(std::path::Path::new(&path), &px, s.cols, s.rows);
             println!("sight dumped; camera angle {cam_angle}");
@@ -3953,8 +3953,26 @@ fn main() {
     app::main_in("examples/novum/assets", "novum", &help, &|_| true, &make);
 }
 
-/// In a browser: the assets and the level come in one pack, which tools/build-web.js writes before it builds this.
+/// In a browser nothing starts by itself: the page downloads a pack of the assets one scene needs
+/// (tools/novum-web-assets.py cuts it) and calls `novum_start` with it and its choices as one line,
+/// `scene=meadow&MEADOW_CAST=monk`: names in capitals are settings (what the desktop reads from the environment),
+/// the rest are arguments.
 #[cfg(target_arch = "wasm32")]
-fn main() {
-    app::web("novum", include_bytes!("../../target/web-assets.pack"), &make);
+fn main() {}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn novum_start(pack: Vec<u8>, line: String) {
+    let (mut vars, mut args) = (Vec::new(), Vec::new());
+    for pair in line.split('&').filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()) {
+            vars.push((key.to_string(), value.to_string()));
+        } else {
+            args.push(pair);
+        }
+    }
+    app::set_vars(vars);
+    app::set_lighting(include_str!("ground.wgsl"));
+    app::web_with("examples/novum/assets", "novum", &pack, &make, &args.join("&"));
 }
