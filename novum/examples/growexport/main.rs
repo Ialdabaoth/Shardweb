@@ -138,7 +138,7 @@ fn fx(id: &str, w: usize, h: usize, count: usize, frames: &[Vec<(usize, usize, u
 fn spell_fx(out: &mut Vec<Value>) {
     const A: [u8; 3] = [120, 230, 255];
     const B: [u8; 3] = [236, 252, 255];
-    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])])];
+    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])]), ("Dust", vec![(A, [128, 116, 104]), (B, [186, 174, 156])]), ("Aura", vec![(A, [255, 70, 50]), (B, [255, 214, 120])])];
     // rings with marks at angle `turn`: (u, v) in a plane of n x n
     let ring = |n: usize, turn: f32| -> Vec<(usize, usize, [u8; 3])> {
         let c = (n as f32 - 1.0) * 0.5;
@@ -263,7 +263,7 @@ fn main() {
     // a candidate for every guild (Heph 2026-12-18), on the middle build: idle, and the ready stance
     for (name, look) in [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)] {
         let s = |p: &people::Pose| people::grounded(&people::person(&look, p, &people::MID), 56, 56, 62).0;
-        person(&format!("cast-{name}"), &(0..8).map(|k| s(&people::stance(name, k))).collect::<Vec<_>>(), if name == "bard" { 4 } else { 7 }, &glow, &mut out);
+        person(&format!("cast-{name}"), &(0..people::stance_frames(name)).map(|k| s(&people::stance(name, k))).collect::<Vec<_>>(), people::STANCE_FPS, &glow, &mut out);
     }
     // the Monk's kata, her braids and sashes left off (the game hangs them as spring chains of links)
     let (kw, kh, kc) = people::KATA_SHEET;
@@ -287,6 +287,10 @@ fn main() {
         out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     }
     spell_fx(&mut out);
+    // the Monk's idle with braids and sashes left off, for the spring chains
+    let n = people::stance_frames("monk");
+    person("monk-idle", &(0..n).map(|k| people::grounded(&people::person(&people::MONK, &people::Pose { tail: false, ..people::stance("monk", k) }, &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), people::STANCE_FPS, &glow, &mut out);
+    person("red-kata", &(0..people::RED_FRAMES).map(|k| people::grounded(&people::person(&people::RED_MAGE, &people::red_kata(k), &people::MID), 60, 60, 66).0).collect::<Vec<_>>(), people::RED_FPS as u32, &glow, &mut out);
     person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet_at(40, 28, 20, 2)).collect::<Vec<_>>(), 8, &[], &mut out);
     out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     person("smith-mid-smash", &(0..10).map(|k| people::grounded(&people::smith_as(&people::smash(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);
@@ -401,7 +405,7 @@ fn main() {
     let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("objects.json")).expect("parse");
     let objects = m["objects"].as_array_mut().expect("objects");
     bugs(&mut out);
-    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("bigcave-") && !id.starts_with("shard-") && !id.starts_with("bug-") && !id.starts_with("person-") });
+    objects.retain(|o| { let id = o["id"].as_str().unwrap_or(""); !id.starts_with("grown-") && !id.starts_with("cave-") && !id.starts_with("bigcave-") && !id.starts_with("shard-") && !id.starts_with("bug-") && !id.starts_with("person-") && !id.starts_with("fx-") });
     let ids: Vec<String> = out.iter().map(|o| o["id"].as_str().unwrap().to_string()).collect();
     objects.extend(out);
     std::fs::write(&path, serde_json::to_string(&m).expect("json")).expect("write objects.json");

@@ -306,6 +306,8 @@ pub struct Figure {
     pub carry: Rigid,
     /// How the hips have moved from rest (carries a sash's root).
     pub hips: Rigid,
+    /// Where the right and left hands are.
+    pub hands: [V3; 2],
     pub pal: Pal,
 }
 
@@ -717,7 +719,7 @@ pub fn eagle(k: usize) -> Figure {
         p.push(tube(add(c, [sx * 4.4, -0.2, 0.3 + flap]), add(c, [sx * 7.6, -1.0, 0.3 + flap * 1.9]), 1.3, 0.6, Mat::Hair));
     }
     p.push(ell(c, [1.7, 3.0, 1.5], Mat::Hair));
-    Figure { parts: p, face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
+    Figure { parts: p, face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
 }
 
 /// A person: `look` on the shared body and rig, in `pose`, at `build`.
@@ -747,10 +749,10 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
         Hat::Witch => {
             let z = head[2] + 3.6;
-            p.push(tube([0.0, head[1] - 0.6, z + 0.7], [0.0, head[1] - 0.6, z + 1.3], 4.25, 4.15, Mat::Bronze));
-            p.push(tube([0.6, head[1] - 2.4, z + 6.4], [2.2, head[1] - 4.6, z + 9.2], 1.7, 0.5, Mat::Apron));
-            p.push(tube([0.0, head[1] - 0.6, z + 0.4], [0.6, head[1] - 2.4, z + 6.4], 4.3, 1.7, Mat::Apron));
-            p.push(ell([0.0, head[1] - 0.4, z], [8.2, 7.6, 0.7], Mat::Apron));
+            p.push(tube([0.0, head[1] - 0.6, z + 0.55], [0.0, head[1] - 0.6, z + 0.95], 4.3, 4.25, Mat::Bronze));
+            p.push(tube([0.6, head[1] - 2.4, z + 6.4], [2.2, head[1] - 4.6, z + 9.2], 1.7, 0.5, Mat::Trousers));
+            p.push(tube([0.0, head[1] - 0.6, z + 0.4], [0.6, head[1] - 2.4, z + 6.4], 4.3, 1.7, Mat::Trousers));
+            p.push(ell([0.0, head[1] - 0.4, z], [8.2, 7.6, 0.7], Mat::Trousers));
         }
         Hat::Crest => {
             // a brush crest from ear to ear on an open helm with a bright brow band
@@ -1215,7 +1217,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
     }
     let face2 = anime_face2(look.iris, [222, 120, 96]);
-    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], pal: look.pal }
+    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], pal: look.pal }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -1473,8 +1475,22 @@ pub fn sweep(k: usize) -> Pose {
 /// Each guild candidate's own way of standing, frame `k` of 8 (Heph 2026-12-18: animation is one of the three
 /// things that tell characters apart; the Red Mage "just try to make me move", the Sage "taking this all in", the
 /// Monk a ballerina).
+/// How many frames each character's idle runs, at STANCE_FPS (Heph 2026-12-18: "Dont be afraid to give them all
+/// longer, slower idles"; the Sage's look-around at a third of its first speed).
+pub const STANCE_FPS: u32 = 8;
+pub fn stance_frames(who: &str) -> usize {
+    match who {
+        "sage" => 28,
+        "white-mage" | "monk" | "green-mage" => 24,
+        "red-mage" => 20,
+        "bard" | "black-mage" => 20,
+        _ => 16,
+    }
+}
 pub fn stance(who: &str, k: usize) -> Pose {
-    let a = k as f32 / 8.0 * std::f32::consts::TAU;
+    let n = stance_frames(who);
+    let u = (k % n) as f32 / n as f32;
+    let a = u * std::f32::consts::TAU;
     let (b, late, later) = (a.sin(), (a - 0.9).sin(), (a - 1.8).sin());
     let mut p = Pose::default();
     // At 48 px a move under about two pixels does not register (Heph 2026-12-18: "every movement needs
@@ -1492,7 +1508,13 @@ pub fn stance(who: &str, k: usize) -> Pose {
         "monk" => (0.0, 0.0, 1.0),
         _ => (0.6, 0.4, 1.0),
     };
-    let pump = 0.5 - 0.5 * b;
+    // the planted ones (up and down, both sides alike: "come at me") drop fast and heavy and rise slowly, as
+    // Slynyrd times a fighting idle; the rest breathe evenly
+    let ease = |x: f32| x * x * (3.0 - 2.0 * x);
+    let pump = match who {
+        "sage" | "white-mage" | "monk" | "green-mage" | "bard" | "black-mage" => 0.5 - 0.5 * b,
+        _ => if u < 0.22 { ease(u / 0.22) } else { 1.0 - ease((u - 0.22) / 0.78) },
+    };
     let bend = base + 0.3 * amp * pump;
     p.turn[THIGH_R] = [bend, wide, 0.0];
     p.turn[THIGH_L] = [bend, -wide, 0.0];
@@ -1538,6 +1560,8 @@ pub fn stance(who: &str, k: usize) -> Pose {
         // a ballerina: up on one toe, the other foot drawn up to the knee (retire), arms rounded before her and
         // opening wide as she rises; the big head and the braids hide anything at her sides
         "monk" => {
+            // poised (side to side, like a pendulum): the body nearly still on its toe, only a slow sway of the
+            // head and hips that sets her braids swinging from shoulder to shoulder
             let open = 0.5 + 0.5 * late;
             p.turn[THIGH_R] = [0.3, 1.2, 0.0];
             p.turn[SHIN_R] = [0.0, -2.0, 0.0];
@@ -1545,14 +1569,14 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[THIGH_L] = [0.0, 0.2, 0.0];
             p.turn[SHIN_L] = [0.0; 3];
             p.turn[FOOT_L] = [-0.85, 0.0, -0.5];
-            p.shift = [-1.0 + 0.5 * b, 0.0, 0.0];
-            p.turn[PELVIS] = [0.0, 0.12 * b, 0.0];
-            p.turn[TORSO] = [0.14, -0.22 * b, 0.2 * late];
-            p.turn[HEAD] = [0.12, -0.2 * late, 0.0];
-            p.turn[UPPER_L] = [0.95, -0.3 - 0.75 * open, 0.0];
-            p.turn[LOWER_L] = [0.5, 0.0, -0.6 + 0.4 * open];
-            p.turn[UPPER_R] = [0.95, 0.3 + 0.75 * open, 0.0];
-            p.turn[LOWER_R] = [0.5, 0.0, 0.6 - 0.4 * open];
+            p.shift = [-1.0 + 1.3 * b, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, 0.1 * b, 0.0];
+            p.turn[TORSO] = [0.14, -0.16 * b, 0.12 * late];
+            p.turn[HEAD] = [0.12, -0.22 * late, 0.2 * late];
+            p.turn[UPPER_L] = [0.95, -0.3 - 0.3 * open, 0.0];
+            p.turn[LOWER_L] = [0.5, 0.0, -0.6 + 0.2 * open];
+            p.turn[UPPER_R] = [0.95, 0.3 + 0.3 * open, 0.0];
+            p.turn[LOWER_R] = [0.5, 0.0, 0.6 - 0.2 * open];
         }
         // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
         "thief" => {
@@ -1561,7 +1585,7 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.shift = [0.6 * b, -0.6, 0.0];
             p.turn[PELVIS] = [0.0, 0.0, 0.4];
             plus(&mut p, TORSO, [-0.25, 0.0, 0.35]);
-            plus(&mut p, HEAD, [0.3, 0.0, -0.75 + if k % 8 >= 5 { 1.1 } else { 0.0 }]);
+            plus(&mut p, HEAD, [0.3, 0.0, -0.75 + if u >= 0.62 && u < 0.9 { 1.1 } else { 0.0 }]);
             p.turn[UPPER_R] = [-0.75, 0.6, 0.0];
             p.turn[LOWER_R] = [1.1, 0.0, 0.0];
             p.turn[TOOL] = [2.4, 0.0, 0.0];
@@ -1584,7 +1608,7 @@ pub fn stance(who: &str, k: usize) -> Pose {
             plus(&mut p, TORSO, [0.08, 0.0, -0.15]);
             plus(&mut p, HEAD, [0.06, -0.06, 0.15]);
             p.turn[UPPER_L] = [0.7, 0.45, 0.0];
-            p.turn[LOWER_L] = [2.25 + if k % 8 < 2 { 0.2 } else { 0.0 }, 0.0, -0.35];
+            p.turn[LOWER_L] = [2.25 + if u < 0.2 { 0.2 } else { 0.0 }, 0.0, -0.35];
             p.turn[UPPER_R] = [0.6 + 0.25 * a.cos(), 0.7 + 0.25 * b, 0.0];
             p.turn[LOWER_R] = [1.0, 0.0, 0.0];
             p.turn[TOOL] = [0.45 * a.cos(), 0.45 * b, 0.0];
@@ -1632,7 +1656,7 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[LOWER_R] = [0.7, 0.0, 0.0];
             p.turn[TOOL] = [1.9, 0.0, 0.0];
         }
-        _ => p = ready(k * 6 / 8),
+        _ => p = ready((u * 6.0) as usize),
     }
     p
 }
@@ -1739,7 +1763,7 @@ pub const LINK_GAP: f32 = 2.6;
 pub fn link(braid: bool, k: usize) -> Sheet {
     let (r, mat) = if braid { (BRAID[k], if k == BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair }) } else { (SASH[k], Mat::Shirt) };
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, pal: MONK.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], pal: MONK.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -1846,16 +1870,17 @@ pub fn cast_kata(k: usize, fire: bool) -> Pose {
     p
 }
 
-/// Where his three long locks hang from in `pose` (as `monk_roots`), and where his wand hand is.
-pub fn mage_roots(pose: &Pose) -> [V3; 4] {
+/// Where his three long locks hang from in `pose` (as `monk_roots`), then his right and left hands.
+pub fn mage_roots(pose: &Pose) -> [V3; 5] {
     let fig = person(&BLACK_MAGE, pose, &MID);
     let drop = grounded(&fig, CAST_SHEET.0, CAST_SHEET.1, CAST_SHEET.2).1;
     let head = [0.0, 0.3, 26.4];
-    let mut out = [[0.0; 3]; 4];
+    let mut out = [[0.0; 3]; 5];
     for (n, dx) in [-2.8f32, 0.0, 2.8].iter().enumerate() {
         out[n] = fig.carry.apply(add(MID.head(), mul(sub([*dx, head[1] - 3.9, head[2] - 1.0], head), 1.3)));
     }
-    out[3] = fig.head;
+    out[3] = fig.hands[0];
+    out[4] = fig.hands[1];
     for r in &mut out {
         r[2] -= drop;
     }
@@ -1865,8 +1890,79 @@ pub const MAGE_LOCK: [f32; 7] = [2.6, 2.5, 2.4, 2.2, 2.0, 1.7, 1.3];
 pub fn mage_lock(k: usize) -> Sheet {
     let r = MAGE_LOCK[k];
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, pal: BLACK_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], pal: BLACK_MAGE.pal };
     fig.sheet(w, w, w + 1)
+}
+
+/// The Red Mage's moves (Heph 2026-12-18: "utter solidity. Big blocks, big hits, big stompy steps, big aura
+/// farming"). Frame `k` of RED_FRAMES at RED_FPS: two stomping steps (knee hauled high, the foot driven down, the
+/// whole body dropping onto it); the block (sunk behind the board, shoved out to arm's length and held dead
+/// still); a long wind-up and one chop from overhead, held on the hit; then she stands tall, blade to the sky,
+/// and lets the aura burn. RED_TIMES: (s) each stomp lands, the block takes its hit, the chop lands, the aura
+/// starts and ends.
+pub const RED_FRAMES: usize = 60;
+pub const RED_FPS: f32 = 10.0;
+pub const RED_TIMES: [f32; 6] = [0.9, 1.7, 2.6, 3.7, 4.4, 5.6];
+pub fn red_kata(k: usize) -> Pose {
+    let f = (k % RED_FRAMES) as f32;
+    let rest = stance("red-mage", 0);
+    let with = |base: &Pose, list: &[(usize, [f32; 3])], shift: V3| {
+        let mut p = *base;
+        for (bone, t) in list {
+            p.turn[*bone] = *t;
+        }
+        p.shift = shift;
+        p
+    };
+    // a knee hauled up (the body rising on the other leg), then driven down and sunk onto
+    let up_r = with(&rest, &[(THIGH_R, [1.5, 0.35, 0.0]), (SHIN_R, [-1.5, 0.0, 0.0]), (FOOT_R, [0.2, 0.0, 0.0]), (THIGH_L, [0.1, -0.3, 0.0]), (SHIN_L, [-0.2, 0.0, 0.0]), (FOOT_L, [0.1, 0.0, -0.5]), (TORSO, [0.12, 0.0, 0.0])], [-1.0, 0.0, 0.0]);
+    let down_r = with(&rest, &[(THIGH_R, [0.95, 0.6, 0.0]), (SHIN_R, [-1.3, -0.2, 0.0]), (FOOT_R, [0.35, 0.0, 0.4]), (THIGH_L, [0.15, -0.7, 0.0]), (SHIN_L, [-0.9, 0.3, 0.0]), (FOOT_L, [0.75, 0.0, -0.6]), (TORSO, [-0.3, 0.0, 0.0]), (HEAD, [0.15, 0.0, 0.3])], [1.2, 1.4, 0.0]);
+    let up_l = with(&rest, &[(THIGH_L, [1.5, -0.35, 0.0]), (SHIN_L, [-1.5, 0.0, 0.0]), (FOOT_L, [0.2, 0.0, 0.0]), (THIGH_R, [0.1, 0.3, 0.0]), (SHIN_R, [-0.2, 0.0, 0.0]), (FOOT_R, [0.1, 0.0, 0.5]), (TORSO, [0.12, 0.0, 0.0])], [1.0, 0.0, 0.0]);
+    let down_l = with(&rest, &[(THIGH_L, [0.95, -0.6, 0.0]), (SHIN_L, [-1.3, 0.2, 0.0]), (FOOT_L, [0.35, 0.0, -0.4]), (THIGH_R, [0.15, 0.7, 0.0]), (SHIN_R, [-0.9, -0.3, 0.0]), (FOOT_R, [0.75, 0.0, 0.6]), (TORSO, [-0.3, 0.0, 0.0]), (HEAD, [0.15, 0.0, 0.3])], [-1.2, 1.4, 0.0]);
+    // the block: very low and wide; the upper arm out level and the forearm hanging from it, so the board stands
+    // upright at arm's length; `hit` rocks her back a finger's width, no more
+    let block = |hit: f32| {
+        with(
+            &rest,
+            &[
+                (THIGH_R, [0.85, 0.8, 0.0]), (THIGH_L, [0.85, -0.8, 0.0]), (SHIN_R, [-1.7, -0.36, 0.0]), (SHIN_L, [-1.7, 0.36, 0.0]),
+                (FOOT_R, [0.85, -0.44, 0.6]), (FOOT_L, [0.85, 0.44, -0.6]), (PELVIS, [0.0, 0.0, -0.5]), (TORSO, [-0.3 + 0.12 * hit, 0.0, 0.0]),
+                (HEAD, [0.1, 0.0, 0.5]), (UPPER_L, [1.25, 0.25, 0.0]), (LOWER_L, [-1.25, 0.0, 0.0]), (UPPER_R, [-0.6, 0.5, 0.0]), (LOWER_R, [0.9, 0.0, 0.0]),
+            ],
+            [0.0, 1.6 - 0.9 * hit, 0.0],
+        )
+    };
+    let wind = with(&rest, &[(TORSO, [0.3, 0.0, 0.45]), (HEAD, [0.0, 0.0, -0.3]), (UPPER_R, [3.0, 0.5, 0.0]), (LOWER_R, [0.6, 0.0, 0.0]), (TOOL, [0.9, 0.0, 0.0]), (UPPER_L, [0.5, 0.3, 0.0]), (LOWER_L, [-0.3, 0.0, 0.0])], [0.0, -1.2, 0.0]);
+    let chop = with(
+        &rest,
+        &[
+            (THIGH_R, [1.05, 0.5, 0.0]), (SHIN_R, [-1.3, -0.2, 0.0]), (FOOT_R, [0.25, 0.0, 0.4]), (THIGH_L, [-0.5, -0.6, 0.0]), (SHIN_L, [-0.5, 0.3, 0.0]), (FOOT_L, [0.9, 0.0, -0.6]),
+            (PELVIS, [0.0, 0.0, 0.2]), (TORSO, [-0.55, 0.0, -0.3]), (HEAD, [0.4, 0.0, 0.0]), (UPPER_R, [1.0, 0.1, 0.0]), (LOWER_R, [0.0; 3]), (TOOL, [1.5, 0.0, 0.0]),
+            (UPPER_L, [-0.3, -0.5, 0.0]), (LOWER_L, [0.0; 3]),
+        ],
+        [0.0, 2.6, 0.0],
+    );
+    let aura = |w: f32| {
+        with(
+            &rest,
+            &[
+                (THIGH_R, [0.08, 0.5, 0.0]), (THIGH_L, [0.08, -0.5, 0.0]), (SHIN_R, [-0.16, -0.22, 0.0]), (SHIN_L, [-0.16, 0.22, 0.0]), (FOOT_R, [0.08, -0.28, 0.6]), (FOOT_L, [0.08, 0.28, -0.6]),
+                (PELVIS, [0.0; 3]), (TORSO, [0.22 + 0.04 * w, 0.0, 0.0]), (HEAD, [0.3, 0.0, 0.0]), (UPPER_R, [2.9, 0.45, 0.0]), (LOWER_R, [0.1, 0.0, 0.0]), (TOOL, [3.0, 0.0, 0.0]),
+                (UPPER_L, [0.2, -0.55, 0.0]), (LOWER_L, [0.0; 3]),
+            ],
+            [0.0; 3],
+        )
+    };
+    // snappy: (frame, pose, hold) - blows land in a frame or two and are then held dead still (Slynyrd's hammer:
+    // a long anticipation, three fast frames, a long follow-through)
+    let keys: Vec<(f32, Pose)> = vec![
+        (0.0, rest), (3.0, rest), (7.0, up_r), (8.0, up_r), (9.0, down_r), (12.0, down_r), (15.0, up_l), (16.0, up_l), (17.0, down_l), (20.0, down_l),
+        (23.0, block(0.0)), (26.0, block(0.0)), (26.5, block(1.0)), (28.0, block(0.0)), (30.0, block(0.0)), (35.0, wind), (36.0, wind), (37.0, chop), (43.0, chop),
+        (46.0, aura(0.0)), (51.0, aura(1.0)), (56.0, aura(0.0)), (60.0, rest),
+    ];
+    let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
+    let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
+    blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u))
 }
 
 /// A bearing: how someone carries themselves. The same walk cycle, shaped by these, makes a different person
@@ -1995,6 +2091,6 @@ pub fn lock(k: usize) -> Sheet {
     let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
     let h = (2.0 * r).ceil() as usize + 2;
     let c = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, pal: SMITH.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], pal: SMITH.pal };
     fig.sheet(w, h, c)
 }

@@ -269,6 +269,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "cast" => cast_show(assets),
         "monk" => monk_show(assets),
         "spell" => spell_show(assets),
+        "red" => red_show(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -492,11 +493,11 @@ impl Strand {
             let (p, q) = (self.now[k], self.was[k]);
             self.was[k] = p;
             let along = k as f32 / n;
-            let keep = 0.992 - 0.05 * along;
+            let keep = 0.992 - 0.1 * along * along;
             let v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
             // drag by the square of the speed, more toward the tip
             let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-            let drag = 1.0 / (1.0 + speed * (0.015 + 0.11 * along));
+            let drag = 1.0 / (1.0 + speed * (0.015 + 0.24 * along * along));
             let ripple = 26.0 * along * (self.time * 2.3 - k as f32 * 0.9 + self.gap * self.size[0]).sin();
             let g = self.force;
             self.now[k] = [
@@ -545,10 +546,13 @@ fn monk_show(assets: &Assets) -> Result<Setup, String> {
         Ok(objects.len() - 1)
     };
     let roots: Vec<[[f32; 3]; 4]> = (0..people::KATA_FRAMES).map(|k| people::monk_roots(&people::monk_kata(k))).collect();
+    let idle_n = people::stance_frames("monk");
+    let idle_roots: Vec<[[f32; 3]; 4]> = (0..idle_n).map(|k| people::monk_roots(&people::Pose { tail: false, ..people::stance("monk", k) })).collect();
     let mut dancers = Vec::new();
-    for (n, face) in [0.0f32, 0.785, -1.571].iter().enumerate() {
-        let pos = [44.0 + n as f32 * 66.0, 70.0];
-        let obj = put("person-monk-kata", pos)?;
+    // the first stands in her idle; the others dance the kata, seen from the front, the quarter and the side
+    for (n, face) in [0.0f32, 0.0, 0.785, -1.571].iter().enumerate() {
+        let pos = [30.0 + n as f32 * 54.0, 70.0];
+        let obj = put(if n == 0 { "person-monk-idle" } else { "person-monk-kata" }, pos)?;
         let mut strands = Vec::new();
         for s in 0..4 {
             let braid = s < 2;
@@ -564,14 +568,15 @@ fn monk_show(assets: &Assets) -> Result<Setup, String> {
     let mut scene = Scene::new(objects, [220.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
     scene.day = Some(0.45);
     scene.lights.push(Light { pos: [110.0, 60.0], radius: 110.0, colour: [1.0, 0.8, 0.6], strength: 0.5 });
-    scene.focus = [110.0, 46.0];
+    scene.focus = [111.0, 46.0];
     let spacing = app::tilted(40.0).1;
-    Ok(Setup { play: Some(Box::new(Kata { dancers, roots, t: 0.0, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+    Ok(Setup { play: Some(Box::new(Kata { dancers, roots, idle_roots, t: 0.0, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 struct Kata {
     dancers: Vec<(usize, [f32; 2], f32, Vec<Strand>)>,
     roots: Vec<[[f32; 3]; 4]>,
+    idle_roots: Vec<[[f32; 3]; 4]>,
     t: f32,
     spacing: f32,
 }
@@ -587,14 +592,19 @@ impl Play for Kata {
         let f = self.t * people::KATA_FPS;
         let (k, u) = (f.floor() as usize % self.roots.len(), f.fract());
         let next = (k + 1) % self.roots.len();
-        for (obj, pos, face, strands) in &mut self.dancers {
+        let fi = self.t * people::STANCE_FPS as f32;
+        let (ki, ui) = (fi.floor() as usize % self.idle_roots.len(), fi.fract());
+        let nexti = (ki + 1) % self.idle_roots.len();
+        for (n, (obj, pos, face, strands)) in self.dancers.iter_mut().enumerate() {
+            let idle = n == 0;
+            let (spin, lift, u) = if idle { (0.0, 0.0, ui) } else { (spin, lift, u) };
             let turn = *face + spin;
             let o = &mut scene.objects[*obj];
             o.turn = turn;
             o.alt = lift * self.spacing;
             let (sn, cs) = turn.sin_cos();
             for (s, strand) in strands.iter_mut().enumerate() {
-                let (a, b) = (self.roots[k][s], self.roots[next][s]);
+                let (a, b) = if idle { (self.idle_roots[ki][s], self.idle_roots[nexti][s]) } else { (self.roots[k][s], self.roots[next][s]) };
                 let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
                 let root = [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2] + lift];
                 strand.step(scene, root, *pos, turn, self.spacing, dt);
@@ -613,10 +623,14 @@ impl Play for Kata {
     }
 }
 
-/// The Black Mage casting (people::cast_kata): tai chi gathers the power (a circle wakes and widens under him,
-/// turning), it opens into three standing circles before his hands, and the spell blasts out through them: first
-/// lightning (his hair stands on end, sparks crawl over his robes), then a cone of fire (hair and robe streaming
-/// back). Heph 2026-12-18.
+/// The Black Mage casting (people::cast_kata). Heph 2026-12-18: tai chi gathers the power, it weaves and widens
+/// into spinning spell circles, the effect blasts out of them; "imagine a fluid or flux field that the spell is
+/// weaving, which the motes follow" ("think about how anime sequences convey energy flow"). So there is a FLUX
+/// FIELD (`Spell::flux`): while he gathers, everything spirals in toward the point between his hands, wherever
+/// the form carries it; when the standing circles open, the field turns into a vortex down their axis; the blast
+/// is that vortex let go. Motes ride it with short tails, his hands draw ribbons through it, and lightning's
+/// motes throw little arcs to their neighbours. First lightning (hair on end, robe lifting), then a cone of fire
+/// (hair and robe streaming back).
 fn spell_show(assets: &Assets) -> Result<Setup, String> {
     use susuki::scene::{Motion, Object};
     let mut objects = Vec::new();
@@ -634,44 +648,75 @@ fn spell_show(assets: &Assets) -> Result<Setup, String> {
         }
         strands.push(Strand::new(links, &people::MAGE_LOCK, 2.5, 4.6, 26.0));
     }
-    let floor = put("fx-circle")?;
+    let floors = [put("fx-circle")?, put("fx-circle")?, put("fx-circle")?];
     let rings = [put("fx-circle-up")?, put("fx-circle-up")?, put("fx-circle-up")?];
     let mut sparks = Vec::new();
-    for _ in 0..190 {
+    for _ in 0..560 {
         sparks.push(put("fx-spark")?);
     }
     let mut embers = Vec::new();
-    for _ in 0..170 {
+    for _ in 0..200 {
         embers.push(put("fx-ember")?);
     }
-    let roots: Vec<[[f32; 3]; 4]> = (0..people::CAST_FRAMES).map(|k| people::mage_roots(&people::cast_kata(k, false))).collect();
+    let roots: Vec<[[f32; 3]; 5]> = (0..people::CAST_FRAMES).map(|k| people::mage_roots(&people::cast_kata(k, false))).collect();
     let mut scene = Scene::new(objects, [240.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
     scene.day = Some(0.45);
     scene.focus = [112.0, 46.0];
     let spacing = app::tilted(40.0).1;
-    Ok(Setup { play: Some(Box::new(Spell { mages, strands, floor, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7 })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+    let motes = vec![[[0.0f32; 3]; 4]; MOTES];
+    Ok(Setup { play: Some(Box::new(Spell { mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new() })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 const AWAY: [f32; 2] = [-900.0, -900.0];
 const MAGE_AT: [f32; 2] = [52.0, 70.0];
+const MOTES: usize = 84;
+/// The height (slices) of the standing circles' middle: the spell's axis.
+const AXIS_Z: f32 = 20.0;
 
 struct Spell {
     mages: [usize; 2],
     strands: Vec<Strand>,
-    floor: usize,
+    floors: [usize; 3],
     rings: [usize; 3],
     sparks: Vec<usize>,
     embers: Vec<usize>,
-    roots: Vec<[[f32; 3]; 4]>,
+    roots: Vec<[[f32; 3]; 5]>,
     t: f32,
     spacing: f32,
     seed: u32,
+    /// Each mote: where it is, and where it was the last three steps (its tail). World px, z in slices.
+    motes: Vec<[[f32; 3]; 4]>,
+    /// Where his two hands have lately been.
+    ribbon: Vec<[[f32; 3]; 2]>,
 }
 
 impl Spell {
     fn rnd(&mut self) -> f32 {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (self.seed >> 8) as f32 / 16777216.0
+    }
+    /// The flux at `p`: `focus` = the point between his hands; `channel` 0..1 = how far the field has turned from
+    /// "spiral in to the hands" to "vortex down the circles' axis"; `blast` = let go.
+    fn flux(p: [f32; 3], focus: [f32; 3], channel: f32, blast: bool) -> [f32; 3] {
+        // gathering: in toward the focus, faster the nearer (a sink), wheeling about the upright through it
+        let d = [focus[0] - p[0], focus[1] - p[1], focus[2] - p[2]];
+        let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(0.5);
+        let rh = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.5);
+        let pull = 20.0 + 420.0 / (r + 5.0);
+        let wheel = 70.0 * (rh / (rh + 6.0));
+        let gather = [d[0] / r * pull - d[1] / rh * wheel, d[1] / r * pull + d[0] / rh * wheel, d[2] / r * pull * 0.8];
+        // channelling: along +x, wound round the axis, drawn in to a throat that widens with distance (a cone)
+        let (ay, az) = (p[1] - MAGE_AT[1], p[2] - AXIS_Z);
+        let ra = (ay * ay + az * az).sqrt().max(0.5);
+        let ahead = (p[0] - focus[0]).max(0.0);
+        let throat = 2.5 + if blast { 0.2 * ahead } else { 0.04 * ahead };
+        let squeeze = (throat - ra) * 9.0;
+        let wind = if blast { 150.0 } else { 110.0 };
+        let run = if blast { 230.0 } else { 60.0 + 1.2 * ahead };
+        let vortex = [run, ay / ra * squeeze - az / ra * wind, az / ra * squeeze + ay / ra * wind];
+        // behind his hands the vortex still has to be reached: head for the focus first
+        let k = if p[0] < focus[0] - 2.0 { channel * 0.25 } else { channel };
+        [gather[0] * (1.0 - k) + vortex[0] * k, gather[1] * (1.0 - k) + vortex[1] * k, gather[2] * (1.0 - k) + vortex[2] * k]
     }
 }
 
@@ -695,123 +740,216 @@ impl Play for Spell {
             o.turn = turn;
         }
         let blasting = t >= blast && t < end;
-        let power = ((t - wake) / (blast - wake)).clamp(0.0, 1.0) * if t < end { 1.0 } else { (1.0 - (t - end) / 0.5).max(0.0) };
-        // hair: led by the head; lightning stands it up and shivers it, fire's backwash streams it out behind him
+        let live = t >= wake && t < end + 0.4;
+        let fade = if t < end { 1.0 } else { (1.0 - (t - end) / 0.4).max(0.0) };
+        let power = ((t - wake) / (blast - wake)).clamp(0.0, 1.0) * fade;
+        let channel = ((t - open) / 0.35).clamp(0.0, 1.0);
+        // the pose's anchors, eased between frames, carried into the world
         let f = t * people::CAST_FPS;
         let (k, u) = (f.floor() as usize % self.roots.len(), f.fract());
         let next = (k + 1) % self.roots.len();
         let (sn, cs) = turn.sin_cos();
-        let mut hand = [0.0f32; 3];
-        for s in 0..3 {
-            let (a, b) = (self.roots[k][s], self.roots[next][s]);
+        let (ra, rb) = (self.roots[k], self.roots[next]);
+        let world = |s: usize| {
+            let (a, b) = (ra[s], rb[s]);
             let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
-            let root = [MAGE_AT[0] + r[0] * cs - r[1] * sn, MAGE_AT[1] + r[0] * sn + r[1] * cs, r[2]];
-            if s == 1 {
-                hand = root;
-            }
+            [MAGE_AT[0] + r[0] * cs - r[1] * sn, MAGE_AT[1] + r[0] * sn + r[1] * cs, r[2]]
+        };
+        let hands = [world(3), world(4)];
+        let mut focus = [(hands[0][0] + hands[1][0]) * 0.5 + 3.0, (hands[0][1] + hands[1][1]) * 0.5, (hands[0][2] + hands[1][2]) * 0.5];
+        // once the circles open the focus is the first circle's middle
+        let mouth0 = [MAGE_AT[0] + 16.0, MAGE_AT[1], AXIS_Z];
+        for j in 0..3 {
+            focus[j] += (mouth0[j] - focus[j]) * channel;
+        }
+        // hair: lightning stands it up and shivers it, fire's backwash streams it out behind him; while he
+        // gathers it is drawn a little toward the focus, like everything else
+        for s in 0..3 {
+            let root = world(s);
             let jit = [self.rnd() - 0.5, self.rnd() - 0.5];
+            let to = [focus[0] - root[0], focus[1] - root[1]];
             self.strands[s].force = if fire {
-                if blasting { [-1500.0, jit[1] * 900.0, 330.0] } else { [0.0, 0.0, 120.0 * power] }
+                if blasting { [-1500.0, jit[1] * 900.0, 330.0] } else { [to[0] * 9.0 * power, to[1] * 9.0 * power, 140.0 * power] }
             } else if blasting {
                 [jit[0] * 1600.0 - 150.0, jit[1] * 1600.0, 620.0]
             } else {
-                [jit[0] * 300.0 * power, jit[1] * 300.0 * power, 330.0 * power]
+                [jit[0] * 300.0 * power + to[0] * 6.0 * power, jit[1] * 300.0 * power + to[1] * 6.0 * power, 330.0 * power]
             };
             self.strands[s].step(scene, root, MAGE_AT, turn, self.spacing, dt);
         }
-        // the circle under him: wakes small, widens and spins up as he gathers
-        let fl = &mut scene.objects[self.floor];
-        fl.paint = paint;
-        fl.pos = if power > 0.0 { MAGE_AT } else { AWAY };
-        fl.scale = 0.25 + 0.95 * power * power * (3.0 - 2.0 * power);
-        fl.turn = self.t * (1.0 + 5.0 * power);
-        // three circles standing before his hands, each bigger and further, opening one after another
+        // the circles under him: three, nested, turning against each other, waking one after another and beating
+        // with the spell; a last ring races outward when it is let go
+        let beat = 1.0 + 0.06 * (self.t * 9.0).sin() * power;
+        for (n, &fl) in self.floors.iter().enumerate() {
+            let on = ((power - n as f32 * 0.22) / 0.4).clamp(0.0, 1.0);
+            let o = &mut scene.objects[fl];
+            o.paint = paint;
+            let shock = n == 2 && blasting;
+            let su = ((t - blast) / 0.45).clamp(0.0, 1.0);
+            o.pos = if on > 0.0 && !(shock && su >= 1.0) { MAGE_AT } else { AWAY };
+            o.scale = if shock { 1.3 + 1.5 * su } else { (0.35 + 0.45 * n as f32) * on * on * (3.0 - 2.0 * on) * beat };
+            o.turn = self.t * (1.0 + 4.0 * power) * if n % 2 == 0 { 1.0 } else { -1.6 };
+        }
+        // the circles standing before his hands, each bigger and further, snapping open one after another
         let mut mouth = [MAGE_AT[0] + 18.0, MAGE_AT[1]];
         for (n, &r) in self.rings.iter().enumerate() {
             let born = open + n as f32 * 0.17;
-            let grow = ((t - born) / 0.3).clamp(0.0, 1.0) * if t < end { 1.0 } else { (1.0 - (t - end) / 0.35).max(0.0) };
+            let g = ((t - born) / 0.22).clamp(0.0, 1.0);
+            // overshoot as it opens
+            let grow = (g + 0.35 * (g * std::f32::consts::PI).sin()) * if t < end { 1.0 } else { (1.0 - (t - end) / 0.35).max(0.0) };
             let o = &mut scene.objects[r];
             o.paint = paint;
             o.turn = turn;
-            o.scale = (0.5 + 0.35 * n as f32) * grow * (1.0 + 0.08 * (self.t * 30.0 + n as f32).sin() * blasting as u8 as f32);
+            o.scale = (0.5 + 0.35 * n as f32) * grow * (1.0 + 0.1 * (self.t * 30.0 + n as f32).sin() * blasting as u8 as f32);
             let x = MAGE_AT[0] + 16.0 + n as f32 * 9.0;
             o.pos = if grow > 0.0 { [x, MAGE_AT[1]] } else { AWAY };
-            o.alt = ((20.0 - 16.5 * o.scale).max(0.0)) * self.spacing;
+            o.alt = ((AXIS_Z - 16.5 * o.scale).max(0.0)) * self.spacing;
             mouth = [x + 3.0, MAGE_AT[1]];
         }
         scene.lights.clear();
         let colour = if fire { [1.0, 0.55, 0.2] } else { [0.5, 0.85, 1.0] };
-        scene.lights.push(Light { pos: MAGE_AT, radius: 40.0 + 30.0 * power, colour, strength: 1.6 * power });
+        scene.lights.push(Light { pos: [focus[0], focus[1]], radius: 36.0 + 30.0 * power, colour, strength: 1.7 * power });
         let (sparks, embers) = (self.sparks.clone(), self.embers.clone());
         for &o in sparks.iter().chain(&embers) {
             scene.objects[o].pos = AWAY;
         }
-        if !fire {
-            let mut n = 0;
-            // gathering: motes spiral in to his hands; charged: sparks crawl over his robes
-            let crawl = (power * 26.0) as usize;
-            for j in 0..crawl {
-                let a = self.rnd() * std::f32::consts::TAU;
-                let (r, z) = if j % 2 == 0 { (5.0 + self.rnd() * 3.0, self.rnd() * 30.0) } else { ((1.0 - power) * 30.0 + 6.0 + self.rnd() * 8.0, 6.0 + self.rnd() * 26.0) };
+        // every glowing speck is a spark of the spell's colour
+        let mut n = 0;
+        let spacing = self.spacing;
+        let mut dot = |scene: &mut Scene, p: [f32; 3], scale: f32| {
+            if n < sparks.len() && p[2] >= 0.0 {
                 let o = &mut scene.objects[sparks[n]];
-                o.paint = 0;
-                o.pos = [MAGE_AT[0] + r * a.cos(), MAGE_AT[1] + r * a.sin() * 0.8];
-                o.alt = z * self.spacing;
+                o.paint = paint;
+                o.pos = [p[0], p[1]];
+                o.alt = p[2] * spacing;
+                o.scale = scale;
                 n += 1;
             }
+        };
+        // his hands draw ribbons through the air while he weaves
+        if live && t < blast {
+            self.ribbon.push(hands);
+            if self.ribbon.len() > 26 {
+                self.ribbon.remove(0);
+            }
+        } else if !self.ribbon.is_empty() {
+            self.ribbon.remove(0);
+        }
+        let len = self.ribbon.len();
+        for (j, h) in self.ribbon.clone().iter().enumerate() {
+            let age = j as f32 / len.max(1) as f32;
+            for hand in h {
+                dot(scene, [hand[0] + 2.0, hand[1], hand[2]], (0.5 + 1.1 * age) * power.max(0.3));
+            }
+        }
+        // the motes: born at the rim of the big circle and out of the air about him, carried by the flux
+        let count = ((power * 1.6).min(1.0) * MOTES as f32) as usize;
+        for m in 0..MOTES {
+            if !live {
+                self.motes[m] = [[0.0, 0.0, -1.0]; 4];
+                continue;
+            }
+            let mut p = self.motes[m][0];
+            let dead = p[2] < 0.0;
+            let gone = p[0] > 238.0 || ((p[0] - focus[0]).powi(2) + (p[1] - focus[1]).powi(2) + (p[2] - focus[2]).powi(2) < 9.0 && channel < 0.5);
+            if dead || gone {
+                if m >= count || t >= end {
+                    self.motes[m] = [[0.0, 0.0, -1.0]; 4];
+                    continue;
+                }
+                let a = self.rnd() * std::f32::consts::TAU;
+                let r = 26.0 + self.rnd() * 22.0;
+                let z = if m % 3 == 0 { 1.0 } else { self.rnd() * 44.0 };
+                p = [MAGE_AT[0] + r * a.cos(), MAGE_AT[1] + r * a.sin() * 0.85, z];
+                self.motes[m] = [p; 4];
+            }
+            // two half steps (the field is tight near the focus)
+            for _ in 0..2 {
+                let v = Spell::flux(p, focus, channel, blasting);
+                p = [p[0] + v[0] * dt * 0.5, p[1] + v[1] * dt * 0.5, (p[2] + v[2] * dt * 0.5).max(0.5)];
+            }
+            let was = self.motes[m];
+            self.motes[m] = [p, was[0], was[1], was[2]];
+            for (j, q) in self.motes[m].iter().enumerate() {
+                dot(scene, *q, [1.25, 0.9, 0.65, 0.45][j]);
+            }
+        }
+        if !fire && live {
+            // lightning: little arcs jump between motes that pass close, and from the motes nearest him to his
+            // robes; each lives a frame or two
+            let pts: Vec<[f32; 3]> = self.motes.iter().map(|m| m[0]).filter(|p| p[2] >= 0.0).collect();
+            let mut made = 0;
+            for a in 0..pts.len() {
+                if made >= 16 {
+                    break;
+                }
+                let b = (a + 1 + (self.rnd() * 5.0) as usize) % pts.len();
+                let (p, q) = (pts[a], pts[b]);
+                let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+                if !(3.0..20.0).contains(&d) || self.rnd() > 0.5 {
+                    continue;
+                }
+                made += 1;
+                let steps = (d / 1.8) as usize + 1;
+                let bow = [(self.rnd() - 0.5) * 5.0, (self.rnd() - 0.5) * 5.0, (self.rnd() - 0.5) * 6.0];
+                for s in 0..=steps {
+                    let w = s as f32 / steps as f32;
+                    let arch = (w * std::f32::consts::PI).sin();
+                    let jag = [(self.rnd() - 0.5) * 1.6, (self.rnd() - 0.5) * 1.6, (self.rnd() - 0.5) * 1.6];
+                    dot(scene, [p[0] + (q[0] - p[0]) * w + bow[0] * arch + jag[0], p[1] + (q[1] - p[1]) * w + bow[1] * arch + jag[1], p[2] + (q[2] - p[2]) * w + bow[2] * arch + jag[2]], 0.7);
+                }
+            }
+            for _ in 0..(power * 10.0) as usize {
+                let a = self.rnd() * std::f32::consts::TAU;
+                let z = self.rnd() * 30.0;
+                dot(scene, [MAGE_AT[0] + 6.5 * a.cos(), MAGE_AT[1] + 6.5 * a.sin() * 0.8, z], 0.8);
+            }
             if blasting {
-                // three forking bolts from the last circle, redrawn every frame, and a flash
+                // the bolt: a thick trunk down the axis, forks leaving it and forking again, all redrawn each
+                // frame; and the far end burns white
                 let flash = 0.6 + 0.4 * self.rnd();
-                scene.lights.push(Light { pos: [mouth[0] + 60.0, mouth[1]], radius: 120.0, colour: [0.7, 0.9, 1.0], strength: 2.6 * flash });
-                for bolt in 0..4 {
-                    let (mut x, mut y, mut z) = (mouth[0], mouth[1], 20.0f32);
-                    let (mut dy, mut dz) = ((bolt as f32 - 1.5) * 0.5, 0.0f32);
-                    while x < 236.0 && n + 1 < sparks.len() {
+                scene.lights.push(Light { pos: [mouth[0] + 60.0, mouth[1]], radius: 130.0, colour: [0.7, 0.9, 1.0], strength: 2.8 * flash });
+                let mut forks: Vec<([f32; 3], f32, f32, f32)> = vec![([mouth[0], mouth[1], AXIS_Z], 0.0, 0.0, 1.9)];
+                let mut done = 0;
+                while let Some((mut p, mut dy, mut dz, thick)) = forks.pop() {
+                    done += 1;
+                    while p[0] < 238.0 {
                         if self.rnd() < 0.3 {
-                            dy = (bolt as f32 - 1.5) * 0.35 + (self.rnd() - 0.5) * 3.2;
-                            dz = (self.rnd() - 0.5) * 3.0;
+                            dy = dy * 0.3 + (self.rnd() - 0.5) * 3.4;
+                            dz = dz * 0.3 + (self.rnd() - 0.5) * 3.0;
                         }
-                        x += 2.0;
-                        y += dy;
-                        z = (z + dz).clamp(2.0, 44.0);
-                        let o = &mut scene.objects[sparks[n]];
-                        o.paint = 0;
-                        o.pos = [x, y];
-                        o.alt = z * self.spacing;
-                        o.scale = if bolt == 0 { 1.5 } else { 1.0 };
-                        n += 1;
+                        if thick > 0.8 && done < 9 && self.rnd() < 0.05 {
+                            forks.push((p, dy + (self.rnd() - 0.5) * 3.0, dz + (self.rnd() - 0.5) * 2.4, thick * 0.55));
+                        }
+                        p = [p[0] + 2.0, p[1] + dy, (p[2] + dz).clamp(1.0, 46.0)];
+                        // a thin fork dies out
+                        if thick < 0.7 && self.rnd() < 0.04 {
+                            break;
+                        }
+                        dot(scene, p, thick);
                     }
                 }
             }
-        } else {
-            // gathering: embers rise round him; blasting: a roaring cone, each ember swelling as it flies and lifts
-            let rising = (power * 18.0) as usize;
-            for j in 0..rising {
-                let a = j as f32 * 2.4 + self.t * 2.0;
-                let u = (self.t * 0.9 + j as f32 * 0.137).fract();
-                let o = &mut scene.objects[embers[j]];
+        }
+        if fire && blasting {
+            // the cone: embers wound round the axis by the same vortex, swelling as they fly, a white-hot core
+            let flick = 0.8 + 0.2 * self.rnd();
+            scene.lights.push(Light { pos: [mouth[0] + 50.0, mouth[1]], radius: 120.0, colour: [1.0, 0.6, 0.2], strength: 2.6 * flick });
+            for (j, &e) in embers.iter().enumerate() {
+                let h = (j as f32 * 0.618_034).fract();
+                let life = ((t - blast) * 1.4 + h * 7.0).fract();
+                if (t - blast) * 1.4 + h < life {
+                    continue;
+                }
+                let d = life * 165.0;
+                let core = j % 5 == 0;
+                let r = if core { 1.5 } else { 2.0 + d * 0.26 * (0.35 + 0.65 * (j as f32 * 0.381_966).fract()) };
+                let a = j as f32 * 2.4 + d * 0.09 - self.t * 9.0;
+                let o = &mut scene.objects[e];
                 o.paint = 1;
-                o.pos = [MAGE_AT[0] + (14.0 - 8.0 * u) * a.cos(), MAGE_AT[1] + (14.0 - 8.0 * u) * a.sin() * 0.8];
-                o.alt = u * 34.0 * self.spacing;
-                o.scale = 0.6;
-            }
-            if blasting {
-                let flick = 0.8 + 0.2 * self.rnd();
-                scene.lights.push(Light { pos: [mouth[0] + 50.0, mouth[1]], radius: 110.0, colour: [1.0, 0.6, 0.2], strength: 2.4 * flick });
-                for j in 18..embers.len() {
-                    let h = (j as f32 * 0.618_034).fract();
-                    let life = ((t - blast) * 1.5 + h * 7.0).fract();
-                    if (t - blast) * 1.5 + h < life {
-                        continue;
-                    }
-                    let ang = ((j as f32 * 0.381_966).fract() - 0.5) * 0.95;
-                    let d = life * 150.0;
-                    let o = &mut scene.objects[embers[j]];
-                    o.paint = 1;
-                    o.pos = [mouth[0] + d * ang.cos(), mouth[1] + d * ang.sin() * 0.8];
-                    o.alt = (18.0 + ((j as f32 * 0.7548).fract() - 0.35) * d * 0.45).max(0.0) * self.spacing;
-                    o.scale = 0.7 + 2.6 * life;
-                }
+                o.pos = [mouth[0] + d, mouth[1] + r * a.cos() * 0.85];
+                o.alt = (AXIS_Z + r * a.sin() * 0.9 - 2.0).max(0.0) * self.spacing;
+                o.scale = if core { 1.6 + 1.2 * life } else { 0.6 + 2.3 * life };
             }
         }
     }
@@ -824,6 +962,135 @@ impl Play for Spell {
     }
     fn focus(&self) -> [f32; 2] {
         [112.0, 46.0]
+    }
+}
+
+/// The Red Mage's moves (people::red_kata) seen from the front quarter and the side: stomps that throw dust and
+/// shake the ground, a block that takes a hit in a burst of sparks, a chop, and an aura.
+fn red_show(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Motion, Object};
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(objects.len() - 1)
+    };
+    let side = -std::f32::consts::FRAC_PI_2;
+    let who = [(put("person-red-kata", [60.0, 70.0], side)?, [60.0f32, 70.0f32], side), (put("person-red-kata", [170.0, 70.0], -0.6)?, [170.0, 70.0], -0.6)];
+    let floors = [put("fx-circle", AWAY, 0.0)?, put("fx-circle", AWAY, 0.0)?];
+    let mut bits = Vec::new();
+    for _ in 0..120 {
+        bits.push(put("fx-ember", AWAY, 0.0)?);
+    }
+    let mut scene = Scene::new(objects, [240.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.focus = [118.0, 46.0];
+    let spacing = app::tilted(40.0).1;
+    Ok(Setup { play: Some(Box::new(Red { who, floors, bits, t: 0.0, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+struct Red {
+    who: [(usize, [f32; 2], f32); 2],
+    floors: [usize; 2],
+    bits: Vec<usize>,
+    t: f32,
+    spacing: f32,
+}
+
+impl Play for Red {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        use susuki::scene::Light;
+        self.t += dt;
+        let span = people::RED_FRAMES as f32 / people::RED_FPS;
+        let t = self.t % span;
+        let [s1, s2, hit, chop, a0, a1] = people::RED_TIMES;
+        scene.lights.clear();
+        for &b in &self.bits {
+            scene.objects[b].pos = AWAY;
+        }
+        let hash = |n: usize, k: f32| ((n as f32 * 12.9898 + k * 78.233).sin() * 43758.547).fract().abs();
+        let mut n = 0;
+        // the ground jumps when a foot or the blade lands
+        let jolt = [s1, s2, chop].iter().map(|&at| if t >= at && t < at + 0.25 { (1.0 - (t - at) / 0.25) * ((t - at) * 80.0).cos() } else { 0.0 }).sum::<f32>();
+        scene.focus = [118.0, 46.0 + 2.5 * jolt];
+        for (w, &(obj, home, turn)) in self.who.iter().enumerate() {
+            // each stomp carries her a step forward; she walks back to her mark as the loop closes
+            let fwd = [-turn.sin(), turn.cos()];
+            let step = |at: f32| ((t - at + 0.2) / 0.2).clamp(0.0, 1.0);
+            let back = 1.0 - ((t - a1) / (span - a1)).clamp(0.0, 1.0);
+            let gone = (step(s1) * 7.0 + step(s2) * 7.0 + ((t - chop + 0.1) / 0.1).clamp(0.0, 1.0) * 5.0) * back;
+            let pos = [home[0] + fwd[0] * gone, home[1] + fwd[1] * gone];
+            scene.objects[obj].pos = pos;
+            let right = [fwd[1], -fwd[0]];
+            // dust rings from the stomps and the chop
+            for (j, &(at, sidew, out)) in [(s1, 3.0f32, 4.0f32), (s2, -3.0, 4.0), (chop, 0.0, 14.0)].iter().enumerate() {
+                let u = (t - at) / 0.55;
+                if !(0.0..1.0).contains(&u) {
+                    continue;
+                }
+                let c = [pos[0] + right[0] * sidew + fwd[0] * out, pos[1] + right[1] * sidew + fwd[1] * out];
+                for q in 0..14 {
+                    let a = q as f32 / 14.0 * std::f32::consts::TAU + hash(q, j as f32);
+                    let r = (4.0 + 16.0 * (1.0 - (1.0 - u) * (1.0 - u))) * (0.7 + 0.5 * hash(q, 3.0));
+                    let o = &mut scene.objects[self.bits[n]];
+                    o.paint = 2;
+                    o.pos = [c[0] + r * a.cos(), c[1] + r * a.sin() * 0.8];
+                    o.alt = (1.0 + 7.0 * u * hash(q, 5.0)) * self.spacing;
+                    o.scale = (1.0 + 1.4 * u) * (1.0 - u * u).max(0.05);
+                    n += 1;
+                }
+            }
+            // the block: a burst of sparks off the board, and she does not move
+            let u = (t - hit) / 0.35;
+            if (0.0..1.0).contains(&u) {
+                let c = [pos[0] + fwd[0] * 11.0, pos[1] + fwd[1] * 11.0];
+                scene.lights.push(Light { pos: c, radius: 60.0, colour: [1.0, 0.9, 0.6], strength: 2.5 * (1.0 - u) });
+                for q in 0..12 {
+                    let a = (hash(q, 9.0) - 0.5) * 2.4;
+                    let d = 22.0 * u * (0.5 + hash(q, 11.0));
+                    let o = &mut scene.objects[self.bits[n]];
+                    o.paint = 1;
+                    o.pos = [c[0] + fwd[0] * d * a.cos() + right[0] * d * a.sin(), c[1] + fwd[1] * d * a.cos() + right[1] * d * a.sin()];
+                    o.alt = (16.0 + (hash(q, 13.0) - 0.4) * 30.0 * u) * self.spacing;
+                    o.scale = 0.9 * (1.0 - u);
+                    n += 1;
+                }
+            }
+            // the aura: a red-gold circle burning under her, flames climbing round her, the light pulsing
+            let on = ((t - a0) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.3).clamp(0.0, 1.0));
+            let fl = &mut scene.objects[self.floors[w]];
+            fl.paint = 3;
+            fl.pos = if on > 0.0 { pos } else { AWAY };
+            fl.scale = 0.5 + 0.7 * on;
+            fl.turn = -self.t * 3.0;
+            if on > 0.0 {
+                scene.lights.push(Light { pos, radius: 70.0, colour: [1.0, 0.45, 0.25], strength: (1.6 + 0.5 * (self.t * 14.0).sin()) * on });
+                for q in 0..16 {
+                    let a = q as f32 * 2.4 + self.t * 1.5;
+                    let up = (self.t * 1.3 + hash(q, 17.0)).fract();
+                    let r = 11.0 - 5.0 * up;
+                    let o = &mut scene.objects[self.bits[n]];
+                    o.paint = 3;
+                    o.pos = [pos[0] + r * a.cos(), pos[1] + r * a.sin() * 0.8];
+                    o.alt = up * 46.0 * self.spacing;
+                    o.scale = (1.3 - up) * on;
+                    n += 1;
+                }
+            }
+        }
+    }
+    fn done(&self) -> bool {
+        self.t > 2.0 * people::RED_FRAMES as f32 / people::RED_FPS
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("the red mage stomped, blocked, struck and stood in {:.1} s", self.t);
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        [118.0, 46.0]
     }
 }
 
