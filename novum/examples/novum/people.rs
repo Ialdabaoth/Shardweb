@@ -994,12 +994,17 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     }
     if look.tool == Tool::Tower {
         // the tower shield on the left arm: a tall curved board, a boss and bands of trim
-        let c = add(lhand, [-0.9, 2.1, 0.6]);
-        p.push(ell(add(c, [0.0, 0.7, 0.0]), [1.1, 0.6, 1.1], Mat::Bronze));
-        for dz in [-5.6f32, 5.6] {
-            p.push(boxy(add(c, [0.0, 0.1, dz]), [3.5, 0.7, 0.5], 0.2, Mat::Bronze));
+        // (Heph 2026-12-18: "make her shield huge, like, tower shield size": from her ankles to her chin)
+        let c = add(lhand, [-1.2, 2.3, 0.0]);
+        p.push(ell(add(c, [0.0, 0.8, 1.0]), [1.5, 0.7, 1.5], Mat::Bronze));
+        for dz in [-9.4f32, 9.4] {
+            p.push(boxy(add(c, [0.0, 0.1, dz]), [4.9, 0.8, 0.6], 0.2, Mat::Bronze));
         }
-        p.push(boxy(c, [3.3, 0.6, 6.4], 0.4, Mat::Iron));
+        for dx in [-4.5f32, 4.5] {
+            p.push(boxy(add(c, [dx, 0.1, 0.0]), [0.5, 0.8, 9.6], 0.2, Mat::Bronze));
+        }
+        p.push(boxy(add(c, [0.0, 0.3, 1.0]), [0.5, 0.5, 6.0], 0.2, Mat::Bronze));
+        p.push(boxy(c, [4.7, 0.6, 10.0], 0.5, Mat::Iron));
     }
     p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + 0.25 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_L);
@@ -1096,7 +1101,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     // skirts to the ankle: a pleated hakama, a robe
     match outfit {
         O::Miko => {
-            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 2.6], 3.0 + 0.4 * build.bold, 5.0 + 1.3 * build.bold, Mat::Trousers));
+            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 2.6 + 1.6 * pose.lift], 3.0 + 0.4 * build.bold, 5.0 + 1.3 * build.bold + 1.8 * pose.lift, Mat::Trousers));
             tag!(PELVIS);
         }
         O::Robe => {
@@ -1541,10 +1546,12 @@ pub fn stance(who: &str, k: usize) -> Pose {
         // planted: feet very wide and flat, knees deep, turned so the shield leads, the board upright like a wall,
         // chin down; she sinks slowly and heavily and nothing else moves
         "red-mage" => {
-            p.turn[PELVIS] = [0.0, 0.0, -0.35];
-            plus(&mut p, HEAD, [-0.12, 0.0, 0.3]);
-            p.turn[UPPER_L] = [0.45, 0.2, 0.0];
-            p.turn[LOWER_L] = [-0.2, 0.0, 0.0];
+            // defensive without hiding (Heph): the great board stood out at her left front, a shoulder behind
+            // it, her head and her sword side clear of it; she looks over its rim
+            p.turn[PELVIS] = [0.0, 0.0, -0.3];
+            plus(&mut p, HEAD, [-0.1, 0.0, 0.25]);
+            p.turn[UPPER_L] = [0.3, -0.5, 0.0];
+            p.turn[LOWER_L] = [-0.3, 0.5, 0.0];
             p.turn[UPPER_R] = [-0.4, 0.55, 0.0];
             p.turn[LOWER_R] = [0.7, 0.0, 0.0];
         }
@@ -1765,6 +1772,91 @@ pub fn link(braid: bool, k: usize) -> Sheet {
     let (r, mat) = if braid { (BRAID[k], if k == BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair }) } else { (SASH[k], Mat::Shirt) };
     let w = (2.0 * r).ceil() as usize + 2;
     let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], pal: MONK.pal };
+    fig.sheet(w, w, w + 1)
+}
+
+/// The White Mage's casting, to stand beside the Black Mage's (Heph 2026-12-18: "They should pull from the same
+/// aesthetic but tweak it to say different things"): the same three beats on the same clock (CAST_TIMES), but
+/// where he wheels and lunges she is upright and slow. She draws the crook in and bows her head over it, swaying;
+/// lifts it high in both hands, rising on her toes, face turned up; then opens her arms wide and lets it pour
+/// out; and settles. Her braids are spring chains too.
+pub fn bless_kata(k: usize) -> Pose {
+    let f = (k % CAST_FRAMES) as f32;
+    let mut rest = stance("white-mage", 0);
+    rest.tail = false;
+    rest.shift = [0.0; 3];
+    let pray = |sway: f32| {
+        let mut p = rest;
+        p.shift = [1.0 * sway, 0.0, 0.0];
+        p.turn[TORSO] = [-0.12, -0.08 * sway, 0.0];
+        p.turn[HEAD] = [-0.4, 0.1 * sway, 0.0];
+        p.turn[UPPER_R] = [0.7, -0.4, 0.0];
+        p.turn[LOWER_R] = [1.3, 0.0, 0.4];
+        p.turn[TOOL] = [-2.0, 0.0, -0.4];
+        p.turn[UPPER_L] = [0.7, 0.5, 0.0];
+        p.turn[LOWER_L] = [1.4, 0.0, -0.6];
+        p.mood = Mood::Shut;
+        p.lift = 0.2;
+        p
+    };
+    let mut raise = rest;
+    raise.turn[FOOT_R] = [-0.7, 0.0, 0.3];
+    raise.turn[FOOT_L] = [-0.7, 0.0, -0.3];
+    raise.turn[TORSO] = [0.2, 0.0, 0.0];
+    raise.turn[HEAD] = [0.4, 0.0, 0.0];
+    raise.turn[UPPER_R] = [2.5, 0.2, 0.0];
+    raise.turn[LOWER_R] = [0.3, 0.0, 0.0];
+    raise.turn[TOOL] = [-2.8, 0.0, 0.0];
+    raise.turn[UPPER_L] = [2.4, -0.2, 0.0];
+    raise.turn[LOWER_L] = [0.4, 0.0, 0.0];
+    raise.mood = Mood::Shut;
+    raise.lift = 0.6;
+    let open = |w: f32| {
+        let mut p = raise;
+        p.turn[TORSO] = [0.3, 0.0, 0.0];
+        p.turn[HEAD] = [0.45, 0.0, 0.0];
+        p.turn[UPPER_R] = [0.9, 1.2 + 0.1 * w, 0.0];
+        p.turn[LOWER_R] = [0.2, 0.0, 0.0];
+        p.turn[TOOL] = [-1.1, 0.0, 0.0];
+        p.turn[UPPER_L] = [0.9, -1.2 - 0.1 * w, 0.0];
+        p.turn[LOWER_L] = [0.2, 0.0, 0.0];
+        p.mood = Mood::Open;
+        p.lift = 1.0;
+        p
+    };
+    let keys: Vec<(f32, Pose)> = vec![
+        (0.0, rest), (5.0, rest), (10.0, pray(0.0)), (15.0, pray(1.0)), (21.0, pray(-1.0)), (27.0, pray(0.0)), (33.0, raise), (35.0, raise),
+        (38.0, open(0.0)), (43.0, open(1.0)), (48.0, open(0.0)), (56.0, rest),
+    ];
+    let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
+    let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
+    let mut p = blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u));
+    p.mood = if u < 0.5 { keys[n].1.mood } else { keys[n + 1].1.mood };
+    p.tail = false;
+    p
+}
+
+/// Where her two braids hang from in `pose`, then the top of her head.
+pub fn bless_roots(pose: &Pose) -> [V3; 3] {
+    let fig = person(&WHITE_MAGE, pose, &MID);
+    let drop = grounded(&fig, CAST_SHEET.0, CAST_SHEET.1, CAST_SHEET.2).1;
+    let head = [0.0, 0.3, 26.4];
+    let mut out = [[0.0; 3]; 3];
+    for (n, sx) in [-1.0f32, 1.0].iter().enumerate() {
+        out[n] = fig.carry.apply(add(MID.head(), mul(sub([sx * 5.3, head[1] - 1.4, head[2] - 3.2], head), 1.3)));
+    }
+    out[2] = add(fig.head, [0.0, 0.0, 6.0]);
+    for r in &mut out {
+        r[2] -= drop;
+    }
+    out
+}
+pub const BLESS_BRAID: [f32; 8] = [2.0, 1.8, 1.9, 1.7, 1.8, 1.5, 1.3, 1.4];
+pub fn bless_link(k: usize) -> Sheet {
+    let r = BLESS_BRAID[k];
+    let w = (2.0 * r).ceil() as usize + 2;
+    let mat = if k == BLESS_BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], pal: WHITE_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 

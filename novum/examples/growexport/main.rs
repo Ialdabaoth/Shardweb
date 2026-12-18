@@ -138,7 +138,7 @@ fn fx(id: &str, w: usize, h: usize, count: usize, frames: &[Vec<(usize, usize, u
 fn spell_fx(out: &mut Vec<Value>) {
     const A: [u8; 3] = [120, 230, 255];
     const B: [u8; 3] = [236, 252, 255];
-    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])]), ("Dust", vec![(A, [128, 116, 104]), (B, [186, 174, 156])]), ("Aura", vec![(A, [255, 70, 50]), (B, [255, 214, 120])])];
+    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])]), ("Dust", vec![(A, [128, 116, 104]), (B, [186, 174, 156])]), ("Aura", vec![(A, [255, 70, 50]), (B, [255, 214, 120])]), ("Bless", vec![(A, [255, 226, 150]), (B, [255, 252, 236])])];
     // rings with marks at angle `turn`: (u, v) in a plane of n x n
     let ring = |n: usize, turn: f32| -> Vec<(usize, usize, [u8; 3])> {
         let c = (n as f32 - 1.0) * 0.5;
@@ -174,6 +174,17 @@ fn spell_fx(out: &mut Vec<Value>) {
         }
     }
     fx("fx-ember", 4, 4, 4, &[ember], &swaps, 1, out);
+    // the White Mage's motes: a petal (a flat fleck turning over as it falls: three frames), in blossom pink,
+    // snow white and firefly gold
+    const P: [u8; 3] = [255, 176, 200];
+    const Q: [u8; 3] = [255, 232, 240];
+    let petal = vec![
+        vec![(0, 1, 0, P), (1, 1, 0, Q), (2, 1, 0, P), (1, 0, 0, P), (1, 2, 0, P)],
+        vec![(0, 1, 0, P), (1, 1, 0, Q), (2, 1, 0, P)],
+        vec![(1, 0, 0, P), (1, 1, 0, Q), (1, 2, 0, P)],
+        vec![(0, 0, 0, P), (1, 1, 0, Q), (2, 2, 0, P)],
+    ];
+    fx("fx-petal", 3, 3, 1, &petal, &[("Blossom", vec![]), ("Snow", vec![(P, [200, 226, 255]), (Q, [255, 255, 255])]), ("Firefly", vec![(P, [220, 255, 120]), (Q, [255, 255, 210])])], 5, out);
 }
 
 fn bugs(out: &mut Vec<Value>) {
@@ -284,6 +295,11 @@ fn main() {
     }
     for k in 0..people::MAGE_LOCK.len() {
         person(&format!("mage-lock-{k}"), &[people::mage_lock(k)], 8, &[], &mut out);
+        out.last_mut().unwrap()["shadowSlice"] = json!(1000);
+    }
+    person("bless-cast", &(0..people::CAST_FRAMES).map(|k| people::grounded(&people::person(&people::WHITE_MAGE, &people::bless_kata(k), &people::MID), cw, ch, cc).0).collect::<Vec<_>>(), people::CAST_FPS as u32, &glow, &mut out);
+    for k in 0..people::BLESS_BRAID.len() {
+        person(&format!("bless-braid-{k}"), &[people::bless_link(k)], 8, &[], &mut out);
         out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     }
     spell_fx(&mut out);

@@ -270,6 +270,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "monk" => monk_show(assets),
         "spell" => spell_show(assets),
         "red" => red_show(assets),
+        "duet" => duet_show(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -381,7 +382,8 @@ fn cast_show(assets: &Assets) -> Result<Setup, String> {
     let mut objects = Vec::new();
     let names = ["fighter", "thief", "white-mage", "black-mage", "green-mage", "smith2", "monk", "sage", "red-mage", "bard"];
     for (k, name) in names.iter().enumerate() {
-        let id = format!("person-cast-{name}");
+        // the Monk stands in the same idle her kata uses, braids and sashes hung as chains below
+        let id = if *name == "monk" { "person-monk-idle".to_string() } else { format!("person-cast-{name}") };
         let def = assets.def(&id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
         let pos = [28.0 + (k % 5) as f32 * 45.0, 84.0 + (k / 5) as f32 * 112.0];
         objects.push(Object { tall: 1.0, def, paint: 0, pos, turn: 0.0, alt: 0.0, phase: k as f32 * 0.13, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
@@ -394,19 +396,37 @@ fn cast_show(assets: &Assets) -> Result<Setup, String> {
     for k in 0..5 {
         objects.push(Object { tall: 1.0, def: spark, paint: 0, pos: [bm[0] + 8.0, bm[1] + 3.0], turn: 0.0, alt: 14.0, phase: k as f32 * 0.37, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
     }
+    let monk_at = objects[6].pos;
+    let mut strands = Vec::new();
+    for st in 0..4 {
+        let braid = st < 2;
+        let sizes: &[f32] = if braid { &people::BRAID } else { &people::SASH };
+        let mut links = Vec::new();
+        for k in 0..sizes.len() {
+            let def = assets.def(&format!("person-monk-{}-{k}", if braid { "braid" } else { "sash" })).ok_or("no monk links: run growexport")?;
+            objects.push(Object { tall: 1.0, def, paint: 0, pos: monk_at, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+            links.push(objects.len() - 1);
+        }
+        strands.push(Strand::new(links, sizes, people::LINK_GAP, if braid { 4.6 } else { 4.2 }, if braid { 24.0 } else { 13.0 }));
+    }
+    let idle_n = people::stance_frames("monk");
+    let monk_roots: Vec<[[f32; 3]; 4]> = (0..idle_n).map(|k| people::monk_roots(&people::Pose { tail: false, ..people::stance("monk", k) })).collect();
     let mut scene = Scene::new(objects, [236.0, 280.0], None, susuki::effects::Effects::new(&assets.sprites));
     scene.day = Some(0.45);
     scene.lights.push(Light { pos: [118.0, 110.0], radius: 150.0, colour: [1.0, 0.8, 0.6], strength: 0.4 });
     scene.lights.push(Light { pos: [bm[0] + 8.0, bm[1] + 4.0], radius: 26.0, colour: [0.5, 1.0, 0.9], strength: 0.9 });
     scene.focus = [118.0, 118.0];
     let turning = std::env::var("CAST_TURN").map_or(true, |v| v != "0");
-    Ok(Setup { play: Some(Box::new(Turntable { t: 0.0, n: names.len(), turning })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+    Ok(Setup { play: Some(Box::new(Turntable { t: 0.0, n: names.len(), turning, strands, monk_roots, spacing: app::tilted(40.0).1 })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 struct Turntable {
     t: f32,
     n: usize,
     turning: bool,
+    strands: Vec<Strand>,
+    monk_roots: Vec<[[f32; 3]; 4]>,
+    spacing: f32,
 }
 
 impl Play for Turntable {
@@ -424,6 +444,17 @@ impl Play for Turntable {
             for o in scene.objects.iter_mut().take(self.n) {
                 o.turn = step;
             }
+        }
+        // the Monk's chains, led by her idle's roots
+        let (pos, turn) = (scene.objects[6].pos, scene.objects[6].turn);
+        let f = self.t * people::STANCE_FPS as f32;
+        let (k, u) = (f.floor() as usize % self.monk_roots.len(), f.fract());
+        let next = (k + 1) % self.monk_roots.len();
+        let (sn, cs) = turn.sin_cos();
+        for (st, strand) in self.strands.iter_mut().enumerate() {
+            let (a, b) = (self.monk_roots[k][st], self.monk_roots[next][st]);
+            let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+            strand.step(scene, [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2]], pos, turn, self.spacing, dt);
         }
         // the eagle circles on the wing; the wand's sparks spiral up and fade out at the top
         let n = self.n;
@@ -493,16 +524,16 @@ impl Strand {
             let (p, q) = (self.now[k], self.was[k]);
             self.was[k] = p;
             let along = k as f32 / n;
-            let keep = 0.992 - 0.1 * along * along;
+            // (no made-up ripple: Heph saw the tips circling for ever in her idle; real hair comes to rest)
+            let keep = 0.985 - 0.15 * along * along;
             let v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
             // drag by the square of the speed, more toward the tip
             let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             let drag = 1.0 / (1.0 + speed * (0.015 + 0.24 * along * along));
-            let ripple = 26.0 * along * (self.time * 2.3 - k as f32 * 0.9 + self.gap * self.size[0]).sin();
             let g = self.force;
             self.now[k] = [
-                p[0] + v[0] * keep * drag + (g[0] + ripple) * dt * dt,
-                p[1] + v[1] * keep * drag + (g[1] + ripple * 0.6) * dt * dt,
+                p[0] + v[0] * keep * drag + g[0] * dt * dt,
+                p[1] + v[1] * keep * drag + g[1] * dt * dt,
                 p[2] + v[2] * keep * drag + (g[2] - 330.0) * dt * dt,
             ];
         }
@@ -632,8 +663,16 @@ impl Play for Kata {
 /// motes throw little arcs to their neighbours. First lightning (hair on end, robe lifting), then a cone of fire
 /// (hair and robe streaming back).
 fn spell_show(assets: &Assets) -> Result<Setup, String> {
-    use susuki::scene::{Motion, Object};
     let mut objects = Vec::new();
+    let spell = spell_parts(assets, &mut objects, [52.0, 70.0])?;
+    let mut scene = Scene::new(objects, [240.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.focus = [112.0, 46.0];
+    Ok(Setup { play: Some(Box::new(spell)), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+fn spell_parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<Spell, String> {
+    use susuki::scene::{Motion, Object};
     let mut put = |id: &str| -> Result<usize, String> {
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
         objects.push(Object { tall: 1.0, def, paint: 0, pos: AWAY, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
@@ -659,21 +698,18 @@ fn spell_show(assets: &Assets) -> Result<Setup, String> {
         embers.push(put("fx-ember")?);
     }
     let roots: Vec<[[f32; 3]; 5]> = (0..people::CAST_FRAMES).map(|k| people::mage_roots(&people::cast_kata(k, false))).collect();
-    let mut scene = Scene::new(objects, [240.0, 120.0], None, susuki::effects::Effects::new(&assets.sprites));
-    scene.day = Some(0.45);
-    scene.focus = [112.0, 46.0];
     let spacing = app::tilted(40.0).1;
     let motes = vec![[[0.0f32; 3]; 4]; MOTES];
-    Ok(Setup { play: Some(Box::new(Spell { mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new() })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new() })
 }
 
 const AWAY: [f32; 2] = [-900.0, -900.0];
-const MAGE_AT: [f32; 2] = [52.0, 70.0];
 const MOTES: usize = 84;
 /// The height (slices) of the standing circles' middle: the spell's axis.
 const AXIS_Z: f32 = 20.0;
 
 struct Spell {
+    at: [f32; 2],
     mages: [usize; 2],
     strands: Vec<Strand>,
     floors: [usize; 3],
@@ -697,7 +733,7 @@ impl Spell {
     }
     /// The flux at `p`: `focus` = the point between his hands; `channel` 0..1 = how far the field has turned from
     /// "spiral in to the hands" to "vortex down the circles' axis"; `blast` = let go.
-    fn flux(p: [f32; 3], focus: [f32; 3], channel: f32, blast: bool) -> [f32; 3] {
+    fn flux(p: [f32; 3], focus: [f32; 3], channel: f32, blast: bool, axis_y: f32) -> [f32; 3] {
         // gathering: in toward the focus, faster the nearer (a sink), wheeling about the upright through it
         let d = [focus[0] - p[0], focus[1] - p[1], focus[2] - p[2]];
         let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(0.5);
@@ -706,7 +742,7 @@ impl Spell {
         let wheel = 70.0 * (rh / (rh + 6.0));
         let gather = [d[0] / r * pull - d[1] / rh * wheel, d[1] / r * pull + d[0] / rh * wheel, d[2] / r * pull * 0.8];
         // channelling: along +x, wound round the axis, drawn in to a throat that widens with distance (a cone)
-        let (ay, az) = (p[1] - MAGE_AT[1], p[2] - AXIS_Z);
+        let (ay, az) = (p[1] - axis_y, p[2] - AXIS_Z);
         let ra = (ay * ay + az * az).sqrt().max(0.5);
         let ahead = (p[0] - focus[0]).max(0.0);
         let throat = 2.5 + if blast { 0.2 * ahead } else { 0.04 * ahead };
@@ -725,7 +761,27 @@ impl Play for Spell {
         self.auto(scene, assets, cam_angle, dt);
     }
     fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        scene.lights.clear();
+        self.step(scene, dt);
+    }
+    fn done(&self) -> bool {
+        self.t > 2.0 * people::CAST_FRAMES as f32 / people::CAST_FPS
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("the black mage cast lightning, then fire, in {:.1} s", self.t);
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        [112.0, 46.0]
+    }
+}
+
+impl Spell {
+    fn step(&mut self, scene: &mut Scene, dt: f32) {
         use susuki::scene::Light;
+        #[allow(non_snake_case)]
+        let MAGE_AT = self.at;
+        let at = self.at;
         self.t += dt;
         let span = people::CAST_FRAMES as f32 / people::CAST_FPS;
         let fire = (self.t / span) as usize % 2 == 1;
@@ -806,7 +862,6 @@ impl Play for Spell {
             o.alt = ((AXIS_Z - 16.5 * o.scale).max(0.0)) * self.spacing;
             mouth = [x + 3.0, MAGE_AT[1]];
         }
-        scene.lights.clear();
         let colour = if fire { [1.0, 0.55, 0.2] } else { [0.5, 0.85, 1.0] };
         scene.lights.push(Light { pos: [focus[0], focus[1]], radius: 36.0 + 30.0 * power, colour, strength: 1.7 * power });
         let (sparks, embers) = (self.sparks.clone(), self.embers.clone());
@@ -865,7 +920,7 @@ impl Play for Spell {
             }
             // two half steps (the field is tight near the focus)
             for _ in 0..2 {
-                let v = Spell::flux(p, focus, channel, blasting);
+                let v = Spell::flux(p, focus, channel, blasting, at[1]);
                 p = [p[0] + v[0] * dt * 0.5, p[1] + v[1] * dt * 0.5, (p[2] + v[2] * dt * 0.5).max(0.5)];
             }
             let was = self.motes[m];
@@ -953,15 +1008,204 @@ impl Play for Spell {
             }
         }
     }
+}
+
+/// The White Mage's casting beside the Black Mage's (Heph 2026-12-18: the same aesthetic saying different
+/// things: his motes look and move like embers and sparks, hers like petals, snowflakes and fireflies). The same
+/// three beats on the same clock. Her flux is slow and soft: while she prays the petals drift down and wind
+/// gently in toward a halo over her head; when she lifts the crook a pillar of rings rises to meet it; when she
+/// opens her arms the field turns over into a fountain, up the middle, out and softly down all round her.
+struct Bless {
+    at: [f32; 2],
+    mage: usize,
+    strands: Vec<Strand>,
+    floor: usize,
+    halo: usize,
+    pillar: Vec<usize>,
+    petals: Vec<usize>,
+    roots: Vec<[[f32; 3]; 3]>,
+    t: f32,
+    spacing: f32,
+    seed: u32,
+    motes: Vec<[f32; 3]>,
+}
+
+impl Bless {
+    fn parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<Bless, String> {
+        use susuki::scene::{Motion, Object};
+        let mut put = |id: &str| -> Result<usize, String> {
+            let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+            objects.push(Object { tall: 1.0, def, paint: 0, pos: AWAY, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+            Ok(objects.len() - 1)
+        };
+        let mage = put("person-bless-cast")?;
+        let mut strands = Vec::new();
+        for _ in 0..2 {
+            let mut links = Vec::new();
+            for k in 0..people::BLESS_BRAID.len() {
+                links.push(put(&format!("person-bless-braid-{k}"))?);
+            }
+            strands.push(Strand::new(links, &people::BLESS_BRAID, people::LINK_GAP, 4.6, 24.0));
+        }
+        let (floor, halo) = (put("fx-circle")?, put("fx-circle")?);
+        let mut pillar = Vec::new();
+        for _ in 0..6 {
+            pillar.push(put("fx-circle")?);
+        }
+        let mut petals = Vec::new();
+        for _ in 0..130 {
+            petals.push(put("fx-petal")?);
+        }
+        let roots = (0..people::CAST_FRAMES).map(|k| people::bless_roots(&people::bless_kata(k))).collect();
+        let n = petals.len();
+        Ok(Bless { at, mage, strands, floor, halo, pillar, petals, roots, t: 0.0, spacing: app::tilted(40.0).1, seed: 99, motes: vec![[0.0, 0.0, -1.0]; n] })
+    }
+    fn rnd(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (self.seed >> 8) as f32 / 16777216.0
+    }
+    fn step(&mut self, scene: &mut Scene, dt: f32) {
+        use susuki::scene::Light;
+        self.t += dt;
+        let span = people::CAST_FRAMES as f32 / people::CAST_FPS;
+        let t = self.t % span;
+        let [wake, open, blast, end] = people::CAST_TIMES;
+        let at = self.at;
+        scene.objects[self.mage].pos = at;
+        let live = t >= wake && t < end + 0.8;
+        let fade = if t < end { 1.0 } else { (1.0 - (t - end) / 0.8).max(0.0) };
+        let power = ((t - wake) / (blast - wake)).clamp(0.0, 1.0) * fade;
+        let pour = ((t - blast) / 0.5).clamp(0.0, 1.0) * fade;
+        let f = t * people::CAST_FPS;
+        let (k, u) = (f.floor() as usize % self.roots.len(), f.fract());
+        let next = (k + 1) % self.roots.len();
+        let (ra, rb) = (self.roots[k], self.roots[next]);
+        let world = |s: usize| {
+            let (a, b) = (ra[s], rb[s]);
+            [at[0] + a[0] + (b[0] - a[0]) * u, at[1] + a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]
+        };
+        let crown = world(2);
+        let focus = [crown[0], crown[1], crown[2] + 6.0];
+        // her braids float up and out a little as the power comes, and settle slowly
+        for s in 0..2 {
+            let out = if s == 0 { -1.0 } else { 1.0 };
+            self.strands[s].force = [out * 90.0 * power, 0.0, (200.0 + 150.0 * pour) * power];
+            self.strands[s].step(scene, world(s), at, 0.0, self.spacing, dt);
+        }
+        // one wide circle under her, turning slowly; a halo over her head; a pillar of rings rising between them
+        let soft = power * power * (3.0 - 2.0 * power);
+        let o = &mut scene.objects[self.floor];
+        o.paint = 4;
+        o.pos = if power > 0.0 { at } else { AWAY };
+        o.scale = (0.3 + 0.8 * soft) * (1.0 + 0.5 * pour);
+        o.turn = self.t * 0.5;
+        let o = &mut scene.objects[self.halo];
+        o.paint = 4;
+        o.pos = if power > 0.0 { [focus[0], focus[1]] } else { AWAY };
+        o.scale = 0.16 + 0.3 * soft + 0.1 * pour;
+        o.alt = focus[2] * self.spacing;
+        o.turn = -self.t * 0.8;
+        let rise = ((t - open) / (blast - open)).clamp(0.0, 1.0) * fade;
+        for (n, &r) in self.pillar.clone().iter().enumerate() {
+            let w = (n as f32 / 6.0 + self.t * 0.35).fract();
+            let o = &mut scene.objects[r];
+            o.paint = 4;
+            o.pos = if rise > 0.0 { at } else { AWAY };
+            o.alt = w * focus[2] * rise * self.spacing;
+            o.scale = (0.75 - 0.5 * w) * rise;
+            o.turn = self.t * 0.6 + n as f32;
+        }
+        // a warm light that swells and never flickers
+        scene.lights.push(Light { pos: at, radius: 46.0 + 50.0 * pour, colour: [1.0, 0.92, 0.75], strength: 1.5 * power + 1.0 * pour });
+        // the petals
+        let count = ((power * 1.5).min(1.0) * self.petals.len() as f32) as usize;
+        for m in 0..self.petals.len() {
+            let obj = self.petals[m];
+            if !live {
+                self.motes[m] = [0.0, 0.0, -1.0];
+                scene.objects[obj].pos = AWAY;
+                continue;
+            }
+            let mut p = self.motes[m];
+            let d = [focus[0] - p[0], focus[1] - p[1], focus[2] - p[2]];
+            let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(0.5);
+            let rh = ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt().max(0.5);
+            let spent = p[2] < 0.0 || (pour < 0.05 && r < 3.0) || (pour >= 0.05 && p[2] <= 0.6 && rh > 12.0);
+            if spent {
+                if m >= count || t >= end {
+                    self.motes[m] = [0.0, 0.0, -1.0];
+                    scene.objects[obj].pos = AWAY;
+                    continue;
+                }
+                let a = self.rnd() * std::f32::consts::TAU;
+                p = if pour > 0.05 {
+                    // out of the halo
+                    [focus[0] + (self.rnd() - 0.5) * 3.0, focus[1] + (self.rnd() - 0.5) * 3.0, focus[2]]
+                } else {
+                    let r0 = 14.0 + self.rnd() * 30.0;
+                    [at[0] + r0 * a.cos(), at[1] + r0 * a.sin() * 0.85, 30.0 + self.rnd() * 22.0]
+                };
+            }
+            // flutter: each petal rocks from side to side on its own beat as it goes
+            let h = m as f32 * 0.618_034;
+            let rock = (self.t * (2.0 + (h.fract()) * 1.5) + h * 9.0).sin();
+            let v = if pour < 0.05 {
+                // drift down, winding slowly in toward the halo
+                let pull = 9.0 + 60.0 / (r + 6.0);
+                let dh = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.5);
+                [d[0] / r * pull - d[1] / dh * 12.0 + rock * 7.0, d[1] / r * pull + d[0] / dh * 12.0, d[2] / r * pull * 0.6 - 3.0]
+            } else {
+                // the fountain: flung out from the halo, then falling slowly, rocking, all round her
+                let (ox, oy) = ((p[0] - at[0]) / rh, (p[1] - at[1]) / rh);
+                let out = 34.0 * (1.0 - (rh / 60.0).min(1.0));
+                [ox * out - oy * 8.0 + rock * 8.0, oy * out + ox * 8.0, -9.0 - 0.15 * rh]
+            };
+            p = [p[0] + v[0] * dt, p[1] + v[1] * dt, (p[2] + v[2] * dt).max(0.5)];
+            self.motes[m] = p;
+            let o = &mut scene.objects[obj];
+            o.paint = m % 3;
+            o.pos = [p[0], p[1]];
+            o.alt = p[2] * self.spacing;
+            o.turn = h * 6.0 + self.t * (0.6 + rock * 0.4);
+            o.phase = h;
+            o.scale = 1.0;
+        }
+    }
+}
+
+struct Duet {
+    spell: Spell,
+    bless: Bless,
+}
+
+fn duet_show(assets: &Assets) -> Result<Setup, String> {
+    let mut objects = Vec::new();
+    let bless = Bless::parts(assets, &mut objects, [64.0, 62.0])?;
+    let spell = spell_parts(assets, &mut objects, [52.0, 196.0])?;
+    let mut scene = Scene::new(objects, [240.0, 250.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.focus = [112.0, 106.0];
+    Ok(Setup { play: Some(Box::new(Duet { spell, bless })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+impl Play for Duet {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        scene.lights.clear();
+        self.bless.step(scene, dt);
+        self.spell.step(scene, dt);
+    }
     fn done(&self) -> bool {
-        self.t > 2.0 * people::CAST_FRAMES as f32 / people::CAST_FPS
+        self.spell.t > 2.0 * people::CAST_FRAMES as f32 / people::CAST_FPS
     }
     fn report(&self, _cut: bool) -> bool {
-        println!("the black mage cast lightning, then fire, in {:.1} s", self.t);
+        println!("the white mage and the black mage cast side by side for {:.1} s", self.spell.t);
         true
     }
     fn focus(&self) -> [f32; 2] {
-        [112.0, 46.0]
+        [112.0, 106.0]
     }
 }
 
