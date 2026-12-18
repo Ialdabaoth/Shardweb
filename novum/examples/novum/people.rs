@@ -1336,6 +1336,102 @@ pub fn swing(k: usize) -> Pose {
     }
 }
 
+/// Both hands on the haft: the arms brought together in front at `reach` (pitch of the upper arms: 0 down, 1.5
+/// level ahead, 3 overhead), the hammer leaning on from there by `lean` (0: along the forearms).
+fn two_hands(p: &mut Pose, reach: f32, lean: f32) {
+    p.turn[UPPER_R] = [reach, -0.5, 0.0];
+    p.turn[UPPER_L] = [reach, 0.55, 0.0];
+    p.turn[LOWER_R] = [0.3, 0.0, 0.5];
+    p.turn[LOWER_L] = [0.35, 0.0, -0.6];
+    p.tool_on = LOWER_R;
+    p.turn[TOOL] = [lean, 0.0, 0.0];
+}
+
+/// The guard both two-handed swings start from and come back to: the ready stance's legs, the hammer held across
+/// in front in both hands, head up.
+fn guard() -> Pose {
+    let mut p = ready(0);
+    p.turn[PELVIS] = [0.0, 0.0, 0.15];
+    p.turn[TORSO] = [-0.1, 0.0, 0.2];
+    p.turn[HEAD] = [0.08, 0.0, -0.3];
+    two_hands(&mut p, 0.9, 1.5);
+    p
+}
+
+/// The overhead smash, two-handed, frame `k` of 10: from the guard she rears back with the hammer high behind her
+/// head, up on her toes, then folds and brings it straight down in front, holds the blow, and rises.
+pub fn smash(k: usize) -> Pose {
+    let rest = guard();
+    let mut high = rest;
+    high.shift = [0.0, -0.4, 1.0];
+    high.turn[PELVIS] = [0.0, 0.0, 0.0];
+    high.turn[TORSO] = [0.3, 0.0, 0.0];
+    high.turn[HEAD] = [-0.1, 0.0, 0.0];
+    two_hands(&mut high, 2.9, 0.75);
+    for (t, s, f) in [(THIGH_R, SHIN_R, FOOT_R), (THIGH_L, SHIN_L, FOOT_L)] {
+        high.turn[t][0] = 0.05;
+        high.turn[s][0] = -0.1;
+        high.turn[f][0] = -0.4;
+    }
+    let mut blow = rest;
+    blow.shift = [0.0, 0.9, -2.6];
+    blow.turn[PELVIS] = [0.0, 0.0, 0.0];
+    blow.turn[TORSO] = [-0.65, 0.0, 0.0];
+    blow.turn[HEAD] = [0.4, 0.0, 0.0];
+    two_hands(&mut blow, 1.15, -0.45);
+    for (t, s, f, w) in [(THIGH_R, SHIN_R, FOOT_R, 1.0f32), (THIGH_L, SHIN_L, FOOT_L, -1.0)] {
+        blow.turn[t] = [1.0, 0.6 * w, 0.0];
+        blow.turn[s] = [-1.6, -0.3 * w, 0.0];
+        blow.turn[f] = [0.6, -0.3 * w, 0.5 * w];
+    }
+    let mut press = blow;
+    press.shift[2] -= 0.5;
+    press.turn[TORSO][0] -= 0.08;
+    match k % 10 {
+        0 => rest,
+        1 => blend(&rest, &high, 0.5),
+        2 => blend(&rest, &high, 0.9),
+        3 => high,
+        4 => high,
+        5 => blow,
+        6 => press,
+        7 => blow,
+        8 => blend(&blow, &rest, 0.55),
+        _ => blend(&blow, &rest, 0.9),
+    }
+}
+
+/// The level sweep, two-handed, frame `k` of 10: she winds round to her right with the hammer level, weight on
+/// the back foot, whips it flat across in front in one frame, follows through far round to the left, and unwinds.
+pub fn sweep(k: usize) -> Pose {
+    let rest = guard();
+    let level = |twist: f32, hips: f32, lean: f32, sink: f32| {
+        let mut p = rest;
+        p.shift = [-0.8 * twist, 0.0, sink];
+        p.turn[PELVIS] = [0.0, 0.0, hips];
+        p.turn[TORSO] = [lean, 0.0, twist];
+        p.turn[HEAD] = [0.05, 0.0, -(twist + hips) * 0.75];
+        two_hands(&mut p, 1.45, 0.15);
+        p
+    };
+    let wind = level(1.15, 0.45, 0.05, -1.2);
+    let across = level(-0.2, -0.1, -0.2, -1.6);
+    let through = level(-1.25, -0.5, -0.12, -1.3);
+    let far = level(-1.4, -0.55, -0.1, -1.1);
+    match k % 10 {
+        0 => rest,
+        1 => blend(&rest, &wind, 0.6),
+        2 => wind,
+        3 => wind,
+        4 => across,
+        5 => through,
+        6 => far,
+        7 => through,
+        8 => blend(&through, &rest, 0.55),
+        _ => blend(&through, &rest, 0.9),
+    }
+}
+
 /// A bearing: how someone carries themselves. The same walk cycle, shaped by these, makes a different person
 /// (Heph 2026-12-18: "heart": a smith with sass and a swing in her hip; a white mage who timidly grips her staff
 /// and runs on her tiptoes with her eyes closed).

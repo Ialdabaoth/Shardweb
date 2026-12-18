@@ -192,6 +192,8 @@ fn main() {
     }
     person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet(20, 14, 10)).collect::<Vec<_>>(), 8, &[], &mut out);
     out.last_mut().unwrap()["shadowSlice"] = json!(1000);
+    person("smith-mid-smash", &(0..10).map(|k| people::grounded(&people::smith_as(&people::smash(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);
+    person("smith-mid-sweep", &(0..10).map(|k| people::grounded(&people::smith_as(&people::sweep(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);
     // bearings (Heph 2026-12-18: heart): the same walk carried with sass, or timidly
     person("smith-sassy", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::SASSY)), 30, 30, 36).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("smith-timid", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::TIMID)), 30, 30, 36).0).collect::<Vec<_>>(), 14, &glow, &mut out);
