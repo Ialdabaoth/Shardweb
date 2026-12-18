@@ -473,9 +473,19 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
   // near neighbours standing a little above it (a foot on the ground, a trunk's base, a fold) is darker and cooler.
   if (g.mood.x > 0.5 && lit && !lamp && m < 3.0) {
     let day = clamp(g.view.w * 2.5, 0.0, 1.0);
+    // cloud shadows: big soft shapes drifting downwind over the land, a cool step darker
+    var cw = pos.xy;
+    if (object) { cw.y += f32(me.r); }
+    let wpos = world_at(cw) - g.wind.xy * (g.wind.w * 6.0) - vec2<f32>(g.wind.w * 7.0, g.wind.w * 2.0);
+    let cn = vnoise(wpos, 150.0) * 0.65 + vnoise(wpos + vec2<f32>(91.0, 37.0), 61.0) * 0.35;
+    let cloud = floor(clamp((cn - 0.52) * 6.0, 0.0, 1.0) * 3.0 + speck * 0.8) / 3.0 * day;
+    out = out * mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.84, 0.95), cloud * 0.8);
+    sunk = sunk * (1.0 - cloud * 0.8);
     let warm = vec3<f32>(1.1, 1.0, 0.82);
     let cool = vec3<f32>(0.8, 0.86, 1.12);
-    out = out * mix(vec3<f32>(1.0), mix(cool, warm, sunk), g.mood.y * day);
+    // a figure's own shade side keeps half the coolness, so faces and skin stay warm and alive
+    let chill = select(1.0, 0.5, object);
+    out = out * mix(vec3<f32>(1.0), mix(mix(vec3<f32>(1.0), cool, chill), warm, sunk), g.mood.y * day);
     let h = f32(me.r);
     var occ = 0.0;
     for (var i = 0; i < 8; i++) {
@@ -490,6 +500,17 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
       }
     }
     occ = min(occ / 8.0, 1.0);
+    // rim light: an object's edge toward the sun, where its silhouette falls away (the sun behind is the common
+    // case at noon), gets a thin warm line
+    if (object && sunk > 0.2) {
+      let toward = vec2<f32>(g.light.x, g.light.y);
+      if (length(toward) > 0.1) {
+        let q = p + vec2<i32>(round(normalize(toward) * 1.5));
+        if (!is_object(q) || f32(height_at(q)) < h - 6.0) {
+          out = out + vec3<f32>(70.0, 52.0, 24.0) * sunk * day * g.mood.y;
+        }
+      }
+    }
     out = out * mix(vec3<f32>(1.0), vec3<f32>(0.55, 0.6, 0.78), occ * g.mood.z);
     // a soft filmic curve: the middle tones deeper, the brightest held back from glare, the greens a touch less
     // acid (pulled toward their own warm ochre)
@@ -498,6 +519,9 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
     let luma = dot(c, vec3<f32>(0.3, 0.59, 0.11));
     let acid = clamp((c.g - max(c.r, c.b)) * 2.0, 0.0, 1.0) * sunk;
     c = mix(c, vec3<f32>(luma * 1.08, luma * 1.02, luma * 0.7), acid * 0.25 * g.mood.y);
+    // depth haze: low ground (valleys, shores, cave floors seen from above) a touch paler and cooler
+    let haze = select(clamp(1.0 - h / 48.0, 0.0, 1.0) * 0.1 * g.mood.y * day, 0.0, object && (me.g & TERRAIN) == 0u);
+    c = mix(c, vec3<f32>(0.62, 0.7, 0.82), haze);
     // a faint vignette: the eye drawn in
     let uv = pos.xy / g.view.xy - 0.5;
     c = c * (1.0 - 0.28 * g.mood.y * dot(uv, uv));
