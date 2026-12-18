@@ -1052,7 +1052,18 @@ impl Volume {
             for y in la[1]..=lb[1] {
                 for x in la[0]..=lb[0] {
                     let i = self.at(x, y, z);
-                    let (d, h) = (soft_d[i], soft_h[i]);
+                    // the region has no walls to see (Heph 2026-12-18: "not have such a sharp cube edge"): what
+                    // nears its sides or top thins away over the last fifth, the corners rounded off
+                    let edge = {
+                        let u = [(x as f32 + 0.5) / self.n[0] as f32 * 2.0 - 1.0, (y as f32 + 0.5) / self.n[1] as f32 * 2.0 - 1.0, (z as f32 + 0.5) / self.n[2] as f32];
+                        let r = (u[0].powi(4) + u[1].powi(4) + u[2].powi(4)).sqrt().sqrt();
+                        let e = ((1.0 - r) / 0.22 + (hash(i, 77) - 0.5) * 0.5).clamp(0.0, 1.0);
+                        e * e * (3.0 - 2.0 * e)
+                    };
+                    if edge <= 0.0 {
+                        continue;
+                    }
+                    let (d, h) = (soft_d[i] * edge, soft_h[i] * (0.5 + 0.5 * edge));
                     if d < 0.11 {
                         continue;
                     }
@@ -1852,22 +1863,36 @@ impl Play for Red {
 }
 
 /// The Red Mage casting in the world (Heph 2026-12-18: "a red mage casting Shield (an earth spell), Smite (a fire
-/// spell), and Heroism (a light spell)"). One pass of her moves is all three, each on the beat that suits it:
-/// her two stomps and her block raise a wall of stone before her (Shield); her chop brings fire down the line
-/// of the blade and along the ground (Smite); and where her aura burned she stands in a shaft of gold (Heroism).
+/// spell), and Heroism (a light spell)"; then: "Red mage effects should mostly look like buffs/channeled smites
+/// rather than projected casts"). One pass of her moves is all three, each on what she carries:
+/// SHIELD: "their shield grows a diamond shell that extends in a half bubble (128px diameter) that fades at the
+/// edges": crystal creeps over the board at her stomps, and at the block it swells into a faceted half bubble
+/// before her, thickest at its middle and thinning to nothing at the rim.
+/// SMITE: "their sword lights on fire and then they make a melee attack": the blade catches as the shell lets
+/// go, burns through the wind-up, and the chop drags a burning crescent down to a burst where it lands.
+/// HEROISM: where her aura burned she stands in a shaft of gold.
 struct RedCast {
     at: [f32; 2],
     obj: usize,
     floor: usize,
     bits: Vec<usize>,
-    rocks: Vec<usize>,
-    fire: Volume,
+    /// Cubes of the diamond shell, and the directions (unit, forward = +x) they sit in: (dir, edge of a facet,
+    /// facet, a fixed random number).
+    shell: Vec<usize>,
+    /// Glowing cubes for the edges between its facets.
+    rim: Vec<usize>,
+    gem: Vec<([f32; 3], bool, usize, f32)>,
+    /// Cubes of the blade's fire.
+    flame: Vec<usize>,
+    /// Her right hand, blade tip and board middle in each frame of her moves.
+    roots: Vec<[[f32; 3]; 3]>,
     gold: Volume,
     t: f32,
     spacing: f32,
 }
 
 impl RedCast {
+    const BUBBLE: f32 = 64.0;
     fn parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<RedCast, String> {
         use susuki::scene::{Motion, Object};
         let mut put = |id: &str| -> Result<usize, String> {
@@ -1878,10 +1903,42 @@ impl RedCast {
         let obj = put("person-red-kata")?;
         let floor = put("fx-circle")?;
         let bits = (0..110).map(|_| put("fx-ember")).collect::<Result<Vec<_>, _>>()?;
-        let rocks = (0..7).map(|k| put(&format!("grown-boulder-{}", k % 3))).collect::<Result<Vec<_>, _>>()?;
-        let fire = Volume::new(assets, objects, [at[0] + 62.0, at[1], 6.0])?;
+        let shell = (0..1000).map(|_| put("fx-gem")).collect::<Result<Vec<_>, _>>()?;
+        let rim = (0..700).map(|_| put("fx-heat")).collect::<Result<Vec<_>, _>>()?;
+        let flame = (0..260).map(|_| put("fx-heat")).collect::<Result<Vec<_>, _>>()?;
+        // the shell: points spread evenly over the forward half of a ball, cut like a gem into flat facets (each
+        // point belongs to the nearest of a few dozen facet middles; where two facets meet is an edge)
+        let fib = |k: usize, n: usize| -> [f32; 3] {
+            let z = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
+            let r = (1.0 - z * z).sqrt();
+            let a = k as f32 * 2.399_963;
+            [r * a.cos(), r * a.sin(), z]
+        };
+        let facets: Vec<[f32; 3]> = (0..28).map(|k| fib(k, 28)).collect();
+        let hash = |n: usize, k: f32| ((n as f32 * 12.9898 + k * 78.233).sin() * 43758.547).fract().abs();
+        let mut gem = Vec::new();
+        let total = 5200;
+        for k in 0..total {
+            let d = fib(k, total);
+            if d[0] < 0.0 {
+                continue;
+            }
+            let (mut best, mut d1, mut d2) = (0, 9.0f32, 9.0f32);
+            for (j, f) in facets.iter().enumerate() {
+                let q = (d[0] - f[0]).powi(2) + (d[1] - f[1]).powi(2) + (d[2] - f[2]).powi(2);
+                if q < d1 {
+                    d2 = d1;
+                    d1 = q;
+                    best = j;
+                } else if q < d2 {
+                    d2 = q;
+                }
+            }
+            gem.push((d, d2.sqrt() - d1.sqrt() < 0.045, best, hash(k, 31.0)));
+        }
+        let roots = (0..people::RED_FRAMES).map(|k| people::red_roots(&people::red_kata(k))).collect();
         let gold = Volume::around(assets, objects, [at[0] + 19.0, at[1]])?;
-        Ok(RedCast { at, obj, floor, bits, rocks, fire, gold, t: 0.0, spacing: app::tilted(40.0).1 })
+        Ok(RedCast { at, obj, floor, bits, shell, rim, gem, flame, roots, gold, t: 0.0, spacing: app::tilted(40.0).1 })
     }
     /// Where she stands now (each stomp and the chop carry her forward; she walks back as the loop closes).
     fn pos(&self) -> [f32; 2] {
@@ -1892,6 +1949,32 @@ impl RedCast {
         let back = 1.0 - ((t - a1) / (span - a1)).clamp(0.0, 1.0);
         let gone = (step(s1) * 7.0 + step(s2) * 7.0 + ((t - chop + 0.1) / 0.1).clamp(0.0, 1.0) * 5.0) * back;
         [self.at[0] + gone, self.at[1]]
+    }
+    /// A point of her pose (0 hand, 1 blade tip, 2 board) at frame `f` of her moves, in the world (z in slices).
+    fn root(&self, f: f32, s: usize, pos: [f32; 2]) -> [f32; 3] {
+        let n = self.roots.len();
+        let (k, u) = (f.floor() as usize % n, f.fract());
+        let (a, b) = (self.roots[k][s], self.roots[(k + 1) % n][s]);
+        let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+        // she faces +x: the sheet's forward (+y) is the world's +x
+        [pos[0] + r[1], pos[1] - r[0], r[2]]
+    }
+    /// How big the bubble is now (px), and how much of it there is, 0..1.
+    fn bubble(&self) -> (f32, f32) {
+        let span = people::RED_FRAMES as f32 / people::RED_FPS;
+        let t = self.t % span;
+        let [s1, s2, hit, ..] = people::RED_TIMES;
+        let ease = |u: f32| {
+            let u = u.clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        };
+        // crystal over the board at the stomps, the swell as she sinks into the block (it overshoots and settles)
+        let creep = 0.6 * ease((t - s1) / 0.3) + 0.4 * ease((t - s2) / 0.3);
+        let g = ((t - (hit - 0.42)) / 0.34).clamp(0.0, 1.0);
+        let swell = ease(g) * (1.0 + 0.5 * (1.0 - g) * g);
+        let r = 12.0 * creep + (Self::BUBBLE - 12.0) * swell + 5.0 * ease((t - hit - 0.45) / 0.5);
+        let there = creep.min(1.0) * (1.0 - ease((t - hit - 0.45) / 0.5));
+        (r, there)
     }
     fn step(&mut self, scene: &mut Scene, dt: f32) {
         use susuki::scene::Light;
@@ -1909,61 +1992,194 @@ impl RedCast {
         let o = &mut scene.objects[self.obj];
         o.pos = pos;
         o.turn = -std::f32::consts::FRAC_PI_2;
-        // SHIELD (stone): a stone is driven up beside each stomp, and at the block the rest of the wall comes up
-        // in an arc before her board; it stands while she fights and sinks when she is done
-        let wall = [self.at[0] + 36.0, self.at[1]];
-        for (k, &r) in self.rocks.clone().iter().enumerate() {
-            let born = match k {
-                0 => s1,
-                1 => s2,
-                _ => hit - 0.12 + 0.04 * k as f32,
-            };
-            let a = [-1.25f32, 1.25, 0.0, -0.45, 0.45, -0.85, 0.85][k];
-            let up = ((t - born) / 0.16).clamp(0.0, 1.0);
-            let down = 1.0 - ((t - a1 - 0.1) / 0.5).clamp(0.0, 1.0);
-            // (it overshoots as it comes up, and settles)
-            let rise = (up * (1.0 + 0.5 * (1.0 - up) * 4.0 * up)) * down;
-            let o = &mut scene.objects[r];
-            o.pos = if rise > 0.02 { [wall[0] + 17.0 * a.cos(), wall[1] + 20.0 * a.sin()] } else { AWAY };
-            o.turn = k as f32 * 1.9;
-            o.scale = 0.75 + 0.12 * (k % 3) as f32;
-            o.tall = (0.15 + 1.15 * rise) * if k == 2 { 1.25 } else { 1.0 };
-            // dust thrown up round each as it breaks the ground
-            let u = (t - born) / 0.6;
+        let f = t * people::RED_FPS;
+        let (hand, tip, board) = (self.root(f, 0, pos), self.root(f, 1, pos), self.root(f, 2, pos));
+        // dust from under each stomp
+        for (j, &(at, side)) in [(s1, -3.0f32), (s2, 3.0)].iter().enumerate() {
+            let u = (t - at) / 0.55;
             if (0.0..1.0).contains(&u) {
-                for q in 0..7 {
-                    let b = q as f32 / 7.0 * std::f32::consts::TAU + hash(q, k as f32);
-                    let d = (5.0 + 12.0 * (1.0 - (1.0 - u) * (1.0 - u))) * (0.7 + 0.5 * hash(q, 3.0 + k as f32));
+                for q in 0..12 {
+                    let b = q as f32 / 12.0 * std::f32::consts::TAU + hash(q, j as f32);
+                    let d = (4.0 + 14.0 * (1.0 - (1.0 - u) * (1.0 - u))) * (0.7 + 0.5 * hash(q, 3.0));
                     if n < self.bits.len() {
                         let o = &mut scene.objects[self.bits[n]];
                         o.paint = 2;
-                        o.pos = [wall[0] + 17.0 * a.cos() + d * b.cos(), wall[1] + 20.0 * a.sin() + d * b.sin() * 0.8];
-                        o.alt = (1.0 + 9.0 * u * hash(q, 5.0)) * self.spacing;
+                        o.pos = [pos[0] + 3.0 + d * b.cos(), pos[1] + side + d * b.sin() * 0.8];
+                        o.alt = (1.0 + 7.0 * u * hash(q, 5.0)) * self.spacing;
                         o.scale = (1.0 + 1.4 * u) * (1.0 - u * u).max(0.05);
                         n += 1;
                     }
                 }
             }
         }
-        // SMITE (fire): where the chop lands fire bursts and runs on along the ground past the wall
-        let smiting = t >= chop && t < chop + 0.45;
-        let mouth = [self.at[0] + 62.0, self.at[1], 6.0];
-        self.fire.step(dt.min(0.034), 0, smiting.then_some(mouth), mouth);
-        self.fire.draw(scene, self.spacing);
-        let u = (t - chop) / 0.3;
-        if (0.0..1.0).contains(&u) {
-            scene.lights.push(Light { pos: [mouth[0], mouth[1]], radius: 90.0, colour: [1.0, 0.85, 0.55], strength: 1.0 - u });
-            // and a streak down out of the sky onto the blade
-            for q in 0..16 {
+        // SHIELD: the diamond shell on and before her board
+        let (r, there) = self.bubble();
+        let (mut si, mut ri) = (0, 0);
+        if there > 0.0 && r > 1.0 {
+            // a small shell needs fewer of the points; the blow on it runs out from the middle as a white ring
+            let share = ((r / Self::BUBBLE).powi(2) * 1.15).min(1.0);
+            let ring = (t - hit) / 0.32;
+            // one facet after another catches the light
+            let glint = (self.t * 7.0) as usize % 28;
+            for (j, &(d, edge, facet, rnd)) in self.gem.iter().enumerate() {
+                let z = board[2] + r * d[2];
+                if z < 0.5 || hash(j, 41.0) > share {
+                    continue;
+                }
+                // thickest straight ahead, thinning to nothing at the rim; edges outlast the faces
+                let w = d[0];
+                // (each face of the gem has its own lustre: some nearly clear, some milky)
+                let lustre = 0.15 + 0.5 * hash(facet, 71.0);
+                let keep = if edge { (w * 1.9).min(1.0) * 0.8 } else if facet == glint { 0.7 * w } else { (w * 1.5 - 0.12).clamp(0.0, 1.0) * lustre } * there;
+                if rnd > keep {
+                    continue;
+                }
+                let struck = (0.0..1.3).contains(&ring) && ((1.0 - w) - ring).abs() < 0.05;
+                // edges, the face that is catching the light and the ring of a blow shine; the faces do not
+                let shine = struck || edge || facet == glint && rnd < 0.4 * keep;
+                let (pool, k) = if shine { (&self.rim, &mut ri) } else { (&self.shell, &mut si) };
+                if *k >= pool.len() {
+                    continue;
+                }
+                let o = &mut scene.objects[pool[*k]];
+                *k += 1;
+                o.paint = if shine { if struck || !edge || rnd < 0.3 * keep { 8 } else if facet % 3 == 0 { 15 } else { 9 } } else { [1, 0, 1, 2, 1, 3, 0][facet % 7] };
+                o.pos = [board[0] + 1.0 + r * d[0], board[1] + r * d[1]];
+                o.alt = z * self.spacing;
+                o.scale = if shine { 0.75 + 0.45 * w } else { 0.6 + 0.6 * w };
+            }
+            let flash = if (0.0..1.0).contains(&ring) { 1.0 - ring } else { 0.0 };
+            scene.lights.push(Light { pos: [board[0] + r * 0.4, board[1]], radius: 30.0 + r, colour: [0.7, 0.92, 1.0], strength: (0.2 + 0.2 * r / Self::BUBBLE + 1.2 * flash) * there });
+            // chips of it thrown off where the blow lands
+            if (0.0..1.0).contains(&ring) {
+                for q in 0..12 {
+                    let a = (hash(q, 9.0) - 0.5) * 2.6;
+                    let dd = 20.0 * ring * (0.5 + hash(q, 11.0));
+                    if n < self.bits.len() {
+                        let o = &mut scene.objects[self.bits[n]];
+                        o.paint = 7;
+                        o.pos = [board[0] + r + dd * a.cos(), board[1] + dd * a.sin()];
+                        o.alt = (board[2] + (hash(q, 13.0) - 0.4) * 30.0 * ring).max(1.0) * self.spacing;
+                        o.scale = 0.9 * (1.0 - ring);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        for &o in self.shell[si..].iter().chain(&self.rim[ri..]) {
+            scene.objects[o].pos = AWAY;
+        }
+        // SMITE: the blade catches as the shell lets go, burns through the wind-up and the blow, and gutters out
+        let lit = ((t - (hit + 0.4)) / 0.35).clamp(0.0, 1.0) * (1.0 - ((t - chop - 0.5) / 0.4).clamp(0.0, 1.0));
+        let mut fi = 0;
+        let tick = (self.t * 14.0) as usize;
+        let mut cube = |scene: &mut Scene, fi: &mut usize, p: [f32; 3], paint: usize, scale: f32| {
+            if *fi < self.flame.len() && p[2] > 0.3 && scale > 0.08 {
+                let o = &mut scene.objects[self.flame[*fi]];
+                *fi += 1;
+                o.paint = paint;
+                o.pos = [p[0], p[1]];
+                o.alt = p[2] * self.spacing;
+                o.scale = scale;
+            }
+        };
+        if lit > 0.0 {
+            // the fire runs up the blade from the hilt: a white-hot edge, tongues licking up and back off it
+            let along = [tip[0] - hand[0], tip[1] - hand[1], tip[2] - hand[2]];
+            for q in 0..10 {
+                let s = 0.18 + q as f32 / 9.0 * 1.12;
+                if s > 0.18 + 1.2 * lit {
+                    break;
+                }
+                let p = [hand[0] + along[0] * s, hand[1] + along[1] * s, hand[2] + along[2] * s];
+                cube(scene, &mut fi, p, if q % 2 == 0 { 0 } else { 1 }, 1.1 * lit.max(0.5));
+                for lick in 0..4 {
+                    let up = (self.t * (3.0 + lick as f32) + hash(q * 3 + lick, 7.0)).fract();
+                    let wob = [(hash(q * 3 + lick, tick as f32) - 0.5) * 3.0, (hash(q * 3 + lick, tick as f32 + 5.0) - 0.5) * 3.0];
+                    cube(scene, &mut fi, [p[0] + wob[0] - 2.5 * up, p[1] + wob[1], p[2] + 1.5 + 13.0 * up], [1, 2, 2, 3][((up * 4.0) as usize).min(3)], (1.5 - 1.2 * up) * lit);
+                }
+            }
+            let mid = [hand[0] + along[0] * 0.6, hand[1] + along[1] * 0.6];
+            scene.lights.push(Light { pos: mid, radius: 58.0, colour: [1.0, 0.62, 0.28], strength: (0.9 + 0.25 * (self.t * 17.0).sin()) * lit });
+            // embers shed off it
+            for q in 0..10 {
+                let up = (self.t * 1.6 + hash(q, 23.0)).fract();
                 if n < self.bits.len() {
                     let o = &mut scene.objects[self.bits[n]];
                     o.paint = 1;
-                    o.pos = [mouth[0] + (hash(q, 21.0) - 0.5) * 3.0, mouth[1] + (hash(q, 22.0) - 0.5) * 3.0];
-                    o.alt = (6.0 + q as f32 * 4.0 * (1.0 - u * 0.5)) * self.spacing;
-                    o.scale = (1.6 - q as f32 * 0.06) * (1.0 - u);
+                    o.pos = [mid[0] - 10.0 * up + (hash(q, 25.0) - 0.5) * 8.0, mid[1] + (hash(q, 27.0) - 0.5) * 10.0];
+                    o.alt = (hand[2] + along[2] * 0.6 + 16.0 * up) * self.spacing;
+                    o.scale = (1.0 - up) * lit;
                     n += 1;
                 }
             }
+        }
+        // the blow: a burning crescent hangs where the blade came down, and fire bursts where it lands
+        let (swing, land) = (chop - 0.1, chop);
+        let u = (t - swing) / 0.5;
+        if (0.0..1.0).contains(&u) {
+            let ff = people::RED_FPS;
+            let (a, b) = (self.root(swing * ff, 1, pos), self.root(land * ff, 1, pos));
+            let sh = self.root(land * ff, 0, pos);
+            let pivot = [sh[0] - 7.0, sh[1], sh[2] + 6.0];
+            let (va, vb) = ([a[0] - pivot[0], a[1] - pivot[1], a[2] - pivot[2]], [b[0] - pivot[0], b[1] - pivot[1], b[2] - pivot[2]]);
+            let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let (la, lb) = (len(va), len(vb));
+            let head = ((t - swing) / 0.1).clamp(0.0, 1.0);
+            for q in 0..26 {
+                let s = 0.42 + 0.58 * q as f32 / 25.0;
+                if q as f32 / 25.0 > head {
+                    break;
+                }
+                // (the arc bulges up and forward between the two ends, as a swung blade's tip does)
+                let v = [va[0] + (vb[0] - va[0]) * s + 9.0 * (s * 3.14).sin(), va[1] + (vb[1] - va[1]) * s, va[2] + (vb[2] - va[2]) * s + 5.0 * (s * 3.14).sin()];
+                let l = len(v).max(0.01);
+                let want = (la + (lb - la) * s).max(16.0) * 1.15;
+                // older parts of the arc cool and thin; the outer edge is the hottest
+                let age = (u - (s - 0.42) * 0.35) * 1.25;
+                for (band, reach) in [1.0f32, 0.86, 0.72].iter().enumerate() {
+                    let heat = 1.0 - age - band as f32 * 0.22 + (hash(q + band * 31, tick as f32) - 0.5) * 0.2;
+                    if heat <= 0.0 {
+                        continue;
+                    }
+                    let k = want * reach / l;
+                    let paint = if heat > 0.8 { 0 } else if heat > 0.6 { 1 } else if heat > 0.4 { 2 } else if heat > 0.2 { 3 } else { 4 };
+                    cube(scene, &mut fi, [pivot[0] + v[0] * k, pivot[1] + v[1] * k, pivot[2] + v[2] * k + 6.0 * age * age], paint, (0.7 + 0.9 * heat) * (1.2 - 0.25 * band as f32));
+                }
+            }
+            let v = (t - land) / 0.4;
+            if (0.0..1.0).contains(&v) {
+                let g = [b[0] + 6.0, b[1]];
+                scene.lights.push(Light { pos: g, radius: 85.0, colour: [1.0, 0.8, 0.5], strength: 2.2 * (1.0 - v) * (1.0 - v) });
+                // a dome of fire swelling and breaking up, hottest at its heart
+                let out = 1.0 - (1.0 - v) * (1.0 - v);
+                for q in 0..70 {
+                    let (a1, a2) = (hash(q, 51.0) * std::f32::consts::TAU, hash(q, 53.0) * 1.45);
+                    let rr = (4.0 + 20.0 * out) * (0.35 + 0.65 * hash(q, 55.0));
+                    let heat = 1.0 - v * 1.1 - rr / 40.0 + (hash(q, tick as f32) - 0.5) * 0.25;
+                    if heat <= 0.0 {
+                        continue;
+                    }
+                    let paint = if heat > 0.75 { 0 } else if heat > 0.55 { 1 } else if heat > 0.35 { 2 } else if heat > 0.15 { 3 } else { 4 };
+                    cube(scene, &mut fi, [g[0] + rr * a2.cos() * a1.cos(), g[1] + rr * a2.cos() * a1.sin(), 1.0 + rr * a2.sin() * 0.9 + 8.0 * v], paint, 0.8 + 1.0 * heat);
+                }
+                // sparks flung low along the ground, and they fall
+                for q in 0..22 {
+                    let a = hash(q, 61.0) * std::f32::consts::TAU;
+                    let d = (10.0 + 26.0 * hash(q, 63.0)) * out;
+                    if n < self.bits.len() {
+                        let o = &mut scene.objects[self.bits[n]];
+                        o.paint = 1;
+                        o.pos = [g[0] + d * a.cos(), g[1] + d * a.sin() * 0.8];
+                        o.alt = (1.0 + (18.0 * hash(q, 65.0)) * (4.0 * v * (1.0 - v))).max(0.5) * self.spacing;
+                        o.scale = 1.1 * (1.0 - v);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        for &o in &self.flame[fi..] {
+            scene.objects[o].pos = AWAY;
         }
         // HEROISM (light): she stands tall in a shaft of gold dust, a gold circle under her, motes climbing
         let on = ((t - a0) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.3).clamp(0.0, 1.0));
@@ -2698,11 +2914,13 @@ impl Play for Meadow {
                         scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 34.0, strength: -0.9 });
                     }
                 }
-                if rt >= chop && rt < chop + 0.6 {
-                    let reach = ((rt - chop) * 4.0).min(1.0);
-                    for k in 1..=4 {
-                        scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 20.0 + k as f32 * 24.0 * reach, at[1]], radius: 24.0, strength: -1.0 });
-                    }
+                // the bubble presses the grass down under its rim as it swells; the blow flattens a ring where it lands
+                let (br, there) = r.bubble();
+                if there > 0.3 && br > 20.0 {
+                    scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0 + br * 0.5, at[1]], radius: br * 0.75, strength: -0.45 });
+                }
+                if rt >= chop && rt < chop + 0.5 {
+                    scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 20.0, at[1]], radius: 20.0 + 30.0 * ((rt - chop) * 4.0).min(1.0), strength: -1.0 });
                 }
                 if rt >= a0 && rt < a1 {
                     scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 46.0, strength: -0.5 });

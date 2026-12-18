@@ -128,7 +128,7 @@ fn fx(id: &str, w: usize, h: usize, count: usize, frames: &[Vec<(usize, usize, u
     }
     out.push(json!({
         "id": id, "name": id, "w": w, "h": h, "count": count, "view": w * 4, "pos": [w * 2, w * 3], "shadowSlice": 1000, "lightScale": 1,
-        "veil": id == "fx-heat" || id == "fx-smoke",
+        "veil": id == "fx-heat" || id == "fx-smoke" || id == "fx-gem",
         "maxSpacing": 1.5, "loop": 0, "fps": fps, "rate": 120, "bob": null, "parts": [], "paints": ps, "sway": 0.0,
     }));
 }
@@ -207,6 +207,17 @@ fn spell_fx(out: &mut Vec<Value>) {
                     if !(corner && z != 1) {
                         puff.push((x, y, z, if z == 2 { [92, 82, 88] } else { S }));
                     }
+                }
+            }
+        }
+        // a cell of a diamond shell (main.rs RedCast): clear, ice, lilac and rose faces that do not shine, and a
+        // white glint that does
+        {
+            let cube: Vec<(usize, usize, usize, [u8; 3])> = (0..27).map(|i| (i % 3, i / 3 % 3, i / 9, H)).collect();
+            fx("fx-gem", 3, 3, 3, &[cube], &[("Clear", vec![(H, [196, 236, 250])]), ("Ice", vec![(H, [142, 200, 244])]), ("Lilac", vec![(H, [204, 188, 250])]), ("Rose", vec![(H, [250, 208, 228])]), ("Glint", vec![])], 1, out);
+            if let Some(o) = out.last_mut() {
+                for p in o["paints"].as_array_mut().unwrap().iter_mut().take(4) {
+                    p["emissive"] = json!([]);
                 }
             }
         }
