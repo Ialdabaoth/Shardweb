@@ -30,9 +30,10 @@ use std::path::Path;
 
 const DIR: &str = "examples/novum/assets";
 
-fn save(name: &str, s: &Sheet, sway: f32, solid: Option<f32>, out: &mut Vec<Value>) {
+fn save(name: &str, s: &Sheet, sway: f32, solid: Option<f32>, flat: bool, out: &mut Vec<Value>) {
     let (w, h) = ((s.w * s.count) as u32, s.h as u32);
-    for (id, normals) in [(format!("grown-{name}"), true), (format!("grown-{name}-flat"), false)] {
+    // (`flat`: also a copy without normals, to compare the lighting; the big trees go without)
+    for (id, normals) in [(format!("grown-{name}"), true), (format!("grown-{name}-flat"), false)].into_iter().take(if flat { 2 } else { 1 }) {
         let file = format!("sheets/{id}.png");
         susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
         let n = Path::new(DIR).join(format!("sheets/{id}.n.png"));
@@ -373,7 +374,7 @@ fn boulders(out: &mut Vec<Value>) {
                     }
                 }
             }
-            save(&format!("{}-{shape}", if mossy { "mossrock" } else { "boulder" }), &s, 0.0, None, out);
+            save(&format!("{}-{shape}", if mossy { "mossrock" } else { "boulder" }), &s, 0.0, None, true, out);
         }
     }
 }
@@ -410,19 +411,53 @@ fn main() {
         return;
     }
     let mut out = Vec::new();
+    // TREES=file.png: only the trees, as the game shows them, side by side (with a 52 px post: an adult), then exit
+    let trees_only = std::env::var("TREES").ok();
+    let mut shown: Vec<(Vec<u8>, usize, usize)> = Vec::new();
+    let (k, across) = grow::TREE_SCALE;
+    let stout = across / k;
     for (n, sp) in species().iter().enumerate() {
-        let mut g = Grove::new([64, 64, 56], 2.0);
-        g.plant(*sp, [32.0, 32.0], 11 + n as u64);
+        let side = (64.0 * k) as usize;
+        let mut g = Grove::new([side, side, (56.0 * k) as usize], 2.0 * k);
+        g.plant(sp.scaled(k, stout), [side as f32 * 0.5, side as f32 * 0.5], 11 + n as u64);
         for _ in 0..sp.seasons {
             g.season();
         }
+        g.widen(stout);
         let name = sp.name.replace(' ', "-");
-        save(&name, &draw(&g), 0.4, Some(3.0), &mut out);
+        let sheet = draw(&g);
+        if trees_only.is_some() {
+            shown.push(grow::preview(&sheet, 2, [70, 120, 60]));
+        } else {
+            save(&name, &sheet, 0.4, Some(3.0 * across), false, &mut out);
+        }
+    }
+    if let Some(path) = trees_only {
+        let (w, h) = (shown.iter().map(|s| s.1 + 8).sum::<usize>() + 24, shown.iter().map(|s| s.2).max().unwrap_or(1));
+        let mut px = vec![0u8; w * h * 4];
+        for c in px.chunks_mut(4) {
+            c.copy_from_slice(&[70, 120, 60, 255]);
+        }
+        let mut x0 = 24;
+        for (rgba, sw, sh) in &shown {
+            for y in 0..*sh {
+                let at = ((h - sh + y) * w + x0) * 4;
+                px[at..at + sw * 4].copy_from_slice(&rgba[y * sw * 4..(y + 1) * sw * 4]);
+            }
+            x0 += sw + 8;
+        }
+        for y in h.saturating_sub(52 * 2 + 40)..h - 40 {
+            for x in 6..14 {
+                px[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[240, 200, 220, 255]);
+            }
+        }
+        susuki::render::write_png(Path::new(&path), &px, w as u32, h as u32).expect("write trees");
+        return;
     }
     for kind in plants::Kind::ALL {
         // drawn at twice their height against the people (Heph 2026-12-17): every other slice
         let s = half_height(&plants::plant(kind, 1.0, 7));
-        save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, &mut out);
+        save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, true, &mut out);
     }
     let glow = [people::GEM, people::SHINE];
     let sheet = |p: &people::Pose| people::smith(p).sheet(30, 30, 36);

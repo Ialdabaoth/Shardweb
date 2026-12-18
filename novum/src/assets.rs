@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::files;
 use std::{io::Cursor, path::Path};
 
-pub const ATLAS_W: u32 = 4096;
+pub const ATLAS_W: u32 = 8192;
 pub const MAX_BLINKS: usize = 64;
 
 #[derive(Deserialize)]

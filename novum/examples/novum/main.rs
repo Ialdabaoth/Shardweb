@@ -296,7 +296,6 @@ fn lightlab(assets: &Assets) -> Result<Setup, String> {
     };
     for (i, t) in trees.iter().enumerate() {
         put(format!("grown-{t}"), [36.0 + i as f32 * 120.0, 96.0])?;
-        put(format!("grown-{t}-flat"), [92.0 + i as f32 * 120.0, 96.0])?;
     }
     for (i, p) in plants.iter().enumerate() {
         put(format!("grown-{p}"), [20.0 + i as f32 * 60.0, 200.0])?;
@@ -2914,7 +2913,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             let mut x = 60.0;
             while x < world[0] - 60.0 {
                 let within = |list: &Vec<[f32; 2]>, r: f32| list.iter().filter(|p| (p[0] - x).powi(2) + (p[1] - y).powi(2) < r * r).count() as f32;
-                let (w, t, t_far) = (within(&water, 55.0), within(&trees, 40.0), within(&trees, 90.0));
+                let (w, t, t_far) = (within(&water, 55.0), within(&trees, 90.0), within(&trees, 170.0));
                 let mut open = 0.0;
                 for k in 0..24 {
                     let a = k as f32 * 0.2618;

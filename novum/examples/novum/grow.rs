@@ -111,6 +111,26 @@ const GREY_BARK: [[u8; 3]; 4] = [[40, 28, 36], [80, 56, 50], [126, 96, 72], [168
 const WHITE_BARK: [[u8; 3]; 4] = [[110, 106, 116], [190, 188, 186], [236, 234, 226], [255, 255, 250]];
 const GREEN: [[u8; 3]; 4] = [[24, 70, 74], [44, 130, 76], [118, 196, 72], [214, 240, 120]];
 
+/// How many times larger than `species()` gives them the game's trees are grown (Heph 2026-12-18: "trees are
+/// about half the size they should be", against 48 px adults).
+/// (up, across). Heph: "2.5x vertical scaling, 4x horizontal scaling".
+pub const TREE_SCALE: (f32, f32) = (2.5, 4.0);
+
+impl Species {
+    /// The same tree `k` times as large: its wood k times as long and thick, so it grows to the same shape in a
+    /// grove whose cells are k times as wide; its leaves less than k times larger but more to a tip, so a big
+    /// tree has finer foliage and not a small tree's leaves blown up.
+    pub fn scaled(self, k: f32, stout: f32) -> Species {
+        // (`stout`: how many times thicker again its wood is, and wider its crown will be drawn: `Grove::widen`)
+        let l = (k * stout.sqrt()).powf(0.85);
+        Species {
+            metamer: self.metamer * k, reach: self.reach * k, bare: self.bare * k, top: self.top * k, twig: self.twig * k * stout,
+            leaf: Leaf { len: self.leaf.len * l, wide: self.leaf.wide * l, droop: self.leaf.droop * l, per_tip: (self.leaf.per_tip as f32 * k * k.sqrt() * stout * 1.5).round() as usize, ..self.leaf },
+            ..self
+        }
+    }
+}
+
 pub fn species() -> Vec<Species> {
     let base = Species {
         name: "forest tree", metamer: 2.6, apical: 0.52, alpha: 2.0, angle: 0.75, photo: 0.35, gravi_trunk: 0.25, gravi_branch: 0.05, gravi_twig: 0.0, reach: 22.0,
@@ -219,6 +239,21 @@ impl Grove {
             return 9.0;
         }
         self.shadow[((c[2] * d[1] + c[1]) * d[0] + c[0]) as usize]
+    }
+
+    /// Spreads every tree `f` times wider about the grove's middle (its wood no longer, its leaves no larger): a
+    /// broad crown on a stout trunk. The grove is made as much wider.
+    pub fn widen(&mut self, f: f32) {
+        let mid = [self.size[0] as f32 * 0.5, self.size[1] as f32 * 0.5];
+        self.size = [(self.size[0] as f32 * f).ceil() as usize, (self.size[1] as f32 * f).ceil() as usize, self.size[2]];
+        let to = [self.size[0] as f32 * 0.5, self.size[1] as f32 * 0.5];
+        let mv = |p: &mut V3| { p[0] = to[0] + (p[0] - mid[0]) * f; p[1] = to[1] + (p[1] - mid[1]) * f; };
+        for t in &mut self.trees {
+            mv(&mut t.root);
+            for n in &mut t.nodes {
+                mv(&mut n.pos);
+            }
+        }
     }
 
     /// Plants a tree of `species` at ground point `at`.
@@ -712,7 +747,11 @@ pub fn draw(grove: &Grove) -> Sheet {
                 let az = j as f32 / per as f32 * 2.0 * PI + (h % 100) as f32 * 0.012;
                 let out = unit([n.dir[0] * lf.along + az.cos() * (1.0 - lf.along), n.dir[1] * lf.along + az.sin() * (1.0 - lf.along), n.dir[2] * lf.along + lf.rise]);
                 let l = lf.len * (0.75 + ((h >> 8) % 100) as f32 * 0.005) * if tip { 1.0 } else { 0.7 };
-                s.spray(n.pos, out, l, lf.wide, lf.droop * l / lf.len, &lf.ramp, h, ((h >> 16) % 25) as f32 * 0.01, form, lf.form);
+                // a widened tree's tips stand further apart: its sprays start scattered round the tip to close the crown
+                let wide = (TREE_SCALE.1 / TREE_SCALE.0 - 1.0).max(0.0) * sp.metamer * 1.6;
+                let (h2, h3) = (hash(j as i32, k as i32, i as i32), hash(k as i32, i as i32, j as i32));
+                let from = if j < 2 { n.pos } else { add(n.pos, [((h2 % 200) as f32 * 0.01 - 1.0) * wide, (((h2 >> 9) % 200) as f32 * 0.01 - 1.0) * wide, ((h3 % 200) as f32 * 0.01 - 1.0) * wide * 0.45]) };
+                s.spray(from, out, l, lf.wide, lf.droop * l / lf.len, &lf.ramp, h, ((h >> 16) % 25) as f32 * 0.01, form, lf.form);
             }
         }
     }

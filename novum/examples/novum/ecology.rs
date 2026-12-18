@@ -37,12 +37,12 @@ pub struct Species {
 }
 
 pub const TREES: [Species; 6] = [
-    Species { id: "grown-birch", crown: 16.0, rate: 0.09, shade: 0.12, life: 70.0, reach: 70.0, rain: 0.35, vigour: 0.12, wet: (0.5, 0.35), warm: (0.4, 0.4), soil_min: 0.05, wind_max: 0.75 },
-    Species { id: "grown-umbrella-pine", crown: 25.0, rate: 0.06, shade: 0.1, life: 160.0, reach: 40.0, rain: 0.2, vigour: 0.2, wet: (0.25, 0.3), warm: (0.65, 0.35), soil_min: 0.05, wind_max: 0.75 },
-    Species { id: "grown-willow", crown: 15.0, rate: 0.08, shade: 0.2, life: 90.0, reach: 50.0, rain: 0.2, vigour: 0.25, wet: (0.68, 0.12), warm: (0.5, 0.45), soil_min: 0.15, wind_max: 0.55 },
-    Species { id: "grown-cypress", crown: 9.0, rate: 0.04, shade: 0.35, life: 250.0, reach: 25.0, rain: 0.15, vigour: 0.3, wet: (0.3, 0.3), warm: (0.7, 0.35), soil_min: 0.12, wind_max: 0.9 },
-    Species { id: "grown-forest-tree", crown: 23.0, rate: 0.035, shade: 0.5, life: 220.0, reach: 18.0, rain: 0.3, vigour: 0.45, wet: (0.55, 0.3), warm: (0.55, 0.4), soil_min: 0.3, wind_max: 0.55 },
-    Species { id: "grown-old-shade-tree", crown: 27.0, rate: 0.022, shade: 0.8, life: 320.0, reach: 14.0, rain: 0.2, vigour: 0.5, wet: (0.55, 0.25), warm: (0.5, 0.35), soil_min: 0.4, wind_max: 0.45 },
+    Species { id: "grown-birch", crown: 64.0, rate: 0.09, shade: 0.12, life: 70.0, reach: 70.0, rain: 0.35, vigour: 0.12, wet: (0.5, 0.35), warm: (0.4, 0.4), soil_min: 0.05, wind_max: 0.75 },
+    Species { id: "grown-umbrella-pine", crown: 100.0, rate: 0.06, shade: 0.1, life: 160.0, reach: 40.0, rain: 0.2, vigour: 0.2, wet: (0.25, 0.3), warm: (0.65, 0.35), soil_min: 0.05, wind_max: 0.75 },
+    Species { id: "grown-willow", crown: 60.0, rate: 0.08, shade: 0.2, life: 90.0, reach: 50.0, rain: 0.2, vigour: 0.25, wet: (0.68, 0.12), warm: (0.5, 0.45), soil_min: 0.15, wind_max: 0.55 },
+    Species { id: "grown-cypress", crown: 36.0, rate: 0.04, shade: 0.35, life: 250.0, reach: 25.0, rain: 0.15, vigour: 0.3, wet: (0.3, 0.3), warm: (0.7, 0.35), soil_min: 0.12, wind_max: 0.9 },
+    Species { id: "grown-forest-tree", crown: 92.0, rate: 0.035, shade: 0.5, life: 220.0, reach: 18.0, rain: 0.3, vigour: 0.45, wet: (0.55, 0.3), warm: (0.55, 0.4), soil_min: 0.3, wind_max: 0.55 },
+    Species { id: "grown-old-shade-tree", crown: 108.0, rate: 0.022, shade: 0.8, life: 320.0, reach: 14.0, rain: 0.2, vigour: 0.5, wet: (0.55, 0.25), warm: (0.5, 0.35), soil_min: 0.4, wind_max: 0.45 },
 ];
 
 pub struct Tree {
@@ -97,7 +97,7 @@ fn suits(sp: &Species, s: &crate::land::Site) -> f32 {
     bell(s.wet, sp.wet) * bell(s.warm, sp.warm) * soil * wind
 }
 
-const CELL: f32 = 32.0;
+const CELL: f32 = 112.0;
 
 struct Grid {
     cols: usize,
