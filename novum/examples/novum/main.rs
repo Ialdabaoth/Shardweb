@@ -1886,7 +1886,8 @@ struct RedCast {
     flame: Vec<usize>,
     /// Her right hand, blade tip and board middle in each frame of her moves.
     roots: Vec<[[f32; 3]; 3]>,
-    gold: Volume,
+    /// Cubes of the gold aura.
+    aura: Vec<usize>,
     t: f32,
     spacing: f32,
 }
@@ -1937,8 +1938,8 @@ impl RedCast {
             gem.push((d, d2.sqrt() - d1.sqrt() < 0.045, best, hash(k, 31.0)));
         }
         let roots = (0..people::RED_FRAMES).map(|k| people::red_roots(&people::red_kata(k))).collect();
-        let gold = Volume::around(assets, objects, [at[0] + 19.0, at[1]])?;
-        Ok(RedCast { at, obj, floor, bits, shell, rim, gem, flame, roots, gold, t: 0.0, spacing: app::tilted(40.0).1 })
+        let aura = (0..230).map(|_| put("fx-heat")).collect::<Result<Vec<_>, _>>()?;
+        Ok(RedCast { at, obj, floor, bits, shell, rim, gem, flame, roots, aura, t: 0.0, spacing: app::tilted(40.0).1 })
     }
     /// Where she stands now (each stomp and the chop carry her forward; she walks back as the loop closes).
     fn pos(&self) -> [f32; 2] {
@@ -2181,32 +2182,49 @@ impl RedCast {
         for &o in &self.flame[fi..] {
             scene.objects[o].pos = AWAY;
         }
-        // HEROISM (light): she stands tall in a shaft of gold dust, a gold circle under her, motes climbing
-        let on = ((t - a0) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.3).clamp(0.0, 1.0));
-        let well = [pos[0], pos[1], 44.0];
-        self.gold.origin = [pos[0] - 22.0 * self.gold.cell, pos[1] - 22.0 * self.gold.cell, 0.0];
-        self.gold.step(dt.min(0.034), 3, (on > 0.5).then_some(well), well);
-        self.gold.draw(scene, self.spacing);
-        let fl = &mut scene.objects[self.floor];
-        fl.paint = 4;
-        fl.pos = if on > 0.0 { pos } else { AWAY };
-        fl.scale = 0.5 + 0.7 * on;
-        fl.turn = -self.t * 2.0;
+        // HEROISM (light; Heph 2026-12-18: "should turn into an aura/glow around the whole figure"): a skin of
+        // gold light close round her from the ground to above her head, streaming upward like flame and
+        // drawing to a point over her, her own figure brightened inside it
+        let on = ((t - a0) / 0.35).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.4).clamp(0.0, 1.0));
+        scene.objects[self.floor].pos = AWAY;
+        scene.objects[self.obj].flash = 0.22 * on * (0.8 + 0.2 * (self.t * 9.0).sin());
+        let mut ai = 0;
         if on > 0.0 {
-            scene.lights.push(Light { pos, radius: 80.0, colour: [1.0, 0.9, 0.6], strength: (0.8 + 0.15 * (self.t * 9.0).sin()) * on });
-            for q in 0..22 {
-                let a = q as f32 * 2.4 + self.t * 1.2;
+            let top = 50.0 + 14.0 * on;
+            for q in 0..self.aura.len() {
+                let up = (self.t * (0.7 + 0.5 * hash(q, 81.0)) + hash(q, 83.0)).fract();
+                let z = up * top;
+                // her outline: wide at the feet and skirt, in at the waist, round the head, then a flame's tip
+                let body = if z < 40.0 { 11.5 - 2.5 * (z / 40.0 * 3.14).sin() } else { 11.5 * (1.0 - (z - 40.0) / (top - 40.0)).max(0.0).powf(0.7) };
+                let a = q as f32 * 2.399_963 + 0.5 * (self.t * 2.0 + q as f32).sin();
+                let r = body * (1.0 + 0.14 * (self.t * 7.0 + q as f32 * 1.7).sin()) * (0.6 + 0.4 * on);
+                // (thinner on the side toward the camera, so she is seen through it)
+                if a.sin() > 0.3 && q % 2 == 0 {
+                    continue;
+                }
+                let o = &mut scene.objects[self.aura[ai]];
+                ai += 1;
+                o.paint = if hash(q, 85.0) < 0.12 + 0.2 * up { 0 } else if up > 0.55 { 1 } else { 10 };
+                o.pos = [pos[0] + r * a.cos(), pos[1] + r * a.sin() * 0.85];
+                o.alt = (z + 0.5) * self.spacing;
+                o.scale = (1.1 - 0.6 * up) * (0.5 + 0.5 * on);
+            }
+            scene.lights.push(Light { pos, radius: 70.0, colour: [1.0, 0.88, 0.55], strength: (0.9 + 0.15 * (self.t * 9.0).sin()) * on });
+            // sparks let go from its tip
+            for q in 0..14 {
                 let up = (self.t * 0.9 + hash(q, 17.0)).fract();
-                let r = 12.0 - 4.0 * up;
                 if n < self.bits.len() {
                     let o = &mut scene.objects[self.bits[n]];
                     o.paint = 4;
-                    o.pos = [pos[0] + r * a.cos(), pos[1] + r * a.sin() * 0.8];
-                    o.alt = up * 56.0 * self.spacing;
-                    o.scale = (1.2 - up) * on;
+                    o.pos = [pos[0] + (hash(q, 19.0) - 0.5) * 14.0 * (1.0 - up), pos[1] + (hash(q, 21.0) - 0.5) * 10.0 * (1.0 - up)];
+                    o.alt = (40.0 + up * 34.0) * self.spacing;
+                    o.scale = (1.1 - up) * on;
                     n += 1;
                 }
             }
+        }
+        for &o in &self.aura[ai..] {
+            scene.objects[o].pos = AWAY;
         }
     }
 }
