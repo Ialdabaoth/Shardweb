@@ -128,6 +128,7 @@ fn fx(id: &str, w: usize, h: usize, count: usize, frames: &[Vec<(usize, usize, u
     }
     out.push(json!({
         "id": id, "name": id, "w": w, "h": h, "count": count, "view": w * 4, "pos": [w * 2, w * 3], "shadowSlice": 1000, "lightScale": 1,
+        "veil": id == "fx-heat" || id == "fx-smoke",
         "maxSpacing": 1.5, "loop": 0, "fps": fps, "rate": 120, "bob": null, "parts": [], "paints": ps, "sway": 0.0,
     }));
 }

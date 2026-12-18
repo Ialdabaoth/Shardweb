@@ -869,7 +869,7 @@ fn emit_object(def: &ObjectDef, o: &Object, t: f32, cam_angle: f32, opts: &Optio
     let scale = if o.scale > 0.0 { o.scale } else { 1.0 };
     let scaled = scale != 1.0;
     let light_scale = if scaled { ((def.light_scale as f32 * scale).round() as i16).clamp(1, 3) } else { def.light_scale as i16 };
-    let flags = (paint.blink_base as i16 & 63) | (light_scale << 6) | flash_flags(o.flash) | if scaled { FLAG_SCALED } else { 0 };
+    let flags = (paint.blink_base as i16 & 63) | (light_scale << 6) | (if def.veil { 63 << 9 } else { flash_flags(o.flash.min(0.98)) }) | if scaled { FLAG_SCALED } else { 0 };
     let (c, s) = (c * scale, s * scale);
     // Bend: the px a slice moves sideways at a full lean. It grows with the square of the slice's height, so the
     // base stays planted and the top reaches as far as the object is tall. Zero for objects that do not sway.

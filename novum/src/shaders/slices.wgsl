@@ -296,6 +296,14 @@ fn fs(in: Varying) -> Targets {
 
   var out: Targets;
   let flags = u32(in.misc.w);
+  // a veil (flash bits all set: ObjectDef::veil): every other pixel, the pattern shifted by the slice's height
+  // and by where the object stands, so veils one behind another fill each other in
+  let veiled = ((flags >> 9u) & 63u) == 63u;
+  if (veiled) {
+    let px = vec2<i32>(in.pos.xy);
+    let shift = in.misc.z + i32(floor(in.at.x * 0.5)) + i32(floor(in.at.y * 0.5));
+    if (((px.x + px.y + shift) & 1) == 0) { discard; }
+  }
   var remembered = 0u;
   if (g.sight.y > 0.5) {
     let shadow = (flags & 256u) != 0u;
@@ -325,7 +333,7 @@ fn fs(in: Varying) -> Targets {
   // the hollow round a fighter is darker than the grass standing about it
   out.colour = vec4<f32>(colour * (1.0 - TREAD_SHADE * in.trodden), 1.0);
   // the flash (0..63 here, 0..255 in the info picture's high byte) is applied by the light pass, after the lighting
-  let flash = ((flags >> 9u) & 63u) * 255u / 63u;
+  let flash = select(((flags >> 9u) & 63u) * 255u / 63u, 0u, veiled);
   var nrm = vec2<u32>(0u);
   if (lamp == 0u) { nrm = turned_normal(vec2<i32>(in.rect.xy) + local, in.centre.zw); }
   out.info = vec4<u32>(u32(in.misc.z), OBJECT | remembered | (lamp * LAMP) | ((flags >> 6u) & 3u) | (flash << 8u), nrm.x, nrm.y);

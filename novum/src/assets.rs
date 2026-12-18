@@ -39,6 +39,9 @@ struct ObjectJson {
     pos: [f32; 2],
     shadow_slice: u32,
     light_scale: u32,
+    /// Optional: drawn as a veil (see `ObjectDef::veil`).
+    #[serde(default)]
+    veil: bool,
     #[serde(rename = "loop")]
     loop_secs: f32,
     fps: f32,
@@ -171,6 +174,10 @@ pub struct ObjectDef {
     pub view: u32,
     pub pos: [f32; 2],
     pub shadow_slice: u32,
+    /// Drawn with every other pixel left out, in a pattern that differs from one of these to the next: a body
+    /// of them (flame, smoke, water: a live volume's cells) is see-through where it is thin and solid where
+    /// many overlap.
+    pub veil: bool,
     pub light_scale: u32,
     pub loop_secs: f32,
     pub fps: f32,
@@ -436,6 +443,7 @@ pub fn load(dir: &Path, sprites: Option<&Path>) -> Result<Assets, String> {
             view: o.view,
             pos: o.pos,
             shadow_slice: o.shadow_slice,
+            veil: o.veil,
             light_scale: o.light_scale.clamp(1, 3),
             loop_secs: o.loop_secs.max(1e-3),
             fps: o.fps,
