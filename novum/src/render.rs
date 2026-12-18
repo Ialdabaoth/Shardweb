@@ -204,9 +204,8 @@ pub struct Renderer {
     sprites_bind: wgpu::BindGroup,
     sprite_atlas: wgpu::Texture,
     sprites: wgpu::RenderPipeline,
-    /// Slices of veils, drawn in the effects pass; and the frame's instances put in order for it (solid ones first).
+    /// Slices of veils, drawn in the effects pass.
     veils: wgpu::RenderPipeline,
-    veil_scratch: Vec<Instance>,
     effects: wgpu::RenderPipeline,
     lamps: wgpu::RenderPipeline,
     spread: wgpu::RenderPipeline,
@@ -446,7 +445,7 @@ impl Renderer {
             layout: Some(&pl),
             vertex: wgpu::VertexState {
                 module: &slices_module,
-                entry_point: Some("vs"),
+                entry_point: Some("vs_veil"),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Instance>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &attributes })],
             },
@@ -703,7 +702,6 @@ impl Renderer {
             sprite_atlas,
             sprites,
             veils,
-            veil_scratch: Vec::new(),
             effects,
             lamps,
             spread,
@@ -990,18 +988,9 @@ impl Renderer {
         &mut self, globals: &Globals, instances: &[Instance], sprites: &[SpriteInstance], effects: &[SpriteInstance], window: Option<(&wgpu::TextureView, bool)>,
     ) {
         // veils (flash bits all set: ObjectDef::veil) are drawn after everything solid, in the effects pass
-        let veiled = |i: &Instance| (i.misc[3] as u16 >> 9) & 63 == 63;
-        let n_veils = instances.iter().filter(|i| veiled(i)).count();
-        let mut scratch = std::mem::take(&mut self.veil_scratch);
-        scratch.clear();
-        let instances: &[Instance] = if n_veils == 0 {
-            instances
-        } else {
-            scratch.extend(instances.iter().filter(|i| !veiled(i)));
-            scratch.extend(instances.iter().filter(|i| veiled(i)));
-            &scratch
-        };
-        let n_solid = (instances.len() - n_veils) as u32;
+        // (they stay where they are in the list: the vertex shaders tell them apart, slices.wgsl is_veil)
+        let n_veils = instances.iter().filter(|i| (i.misc[3] as u16 >> 9) & 63 == 63).count();
+        let n_solid = instances.len() as u32;
         let fx_any = !effects.is_empty() || n_veils > 0;
         self.fx_drawn = fx_any;
         // The dither pattern moves with the ground. How far that went is added up move by move, so that a camera that
@@ -1127,7 +1116,7 @@ impl Renderer {
                 pass.set_pipeline(&self.veils);
                 pass.set_bind_group(0, &self.slices_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..4, n_solid..n_solid + n_veils as u32);
+                pass.draw(0..4, 0..n_solid);
             }
             if !effects.is_empty() {
                 pass.set_pipeline(&self.effects);
@@ -1187,7 +1176,6 @@ impl Renderer {
             encoder.copy_buffer_to_buffer(resolve, 0, read, 0, passes as u64 * 16);
         }
         self.queue.submit([encoder.finish()]);
-        self.veil_scratch = scratch;
     }
 
     /// Blocks until the GPU has finished everything submitted so far.

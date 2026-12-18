@@ -29,6 +29,8 @@ struct Globals {
   water: vec4<f32>,
   weather: vec4<f32>,
   sight: vec4<f32>,    // Scene::sight: cell size in world px, 1 when on, knee height of stub walls in slices
+  mood: vec4<f32>,
+  grid: vec4<f32>,     // the light grid (glow.rs): w is 1 when it is on
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
@@ -158,8 +160,7 @@ fn lean(at: vec2<f32>) -> vec4<f32> {
   return vec4<f32>(l, min(press, 1.0), tread);
 }
 
-@vertex
-fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
+fn vs_any(vi: u32, in: Instance) -> Varying {
   let squash = g.view.z;
   let rel = in.anchor - g.cam.xy;
   let turned = vec2<f32>(rel.x * g.cam.z - rel.y * g.cam.w, rel.x * g.cam.w + rel.y * g.cam.z);
@@ -340,6 +341,24 @@ fn fs(in: Varying) -> Targets {
   return out;
 }
 
+// Veils and everything else come in one list and are told apart here, at no cost to the program: the solid
+// passes throw a veil's corners out of the picture, the veil pass throws out everything else.
+fn is_veil(flags: i32) -> bool { return ((u32(flags) >> 9u) & 63u) == 63u; }
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
+  var out = vs_any(vi, in);
+  if (is_veil(in.misc.w)) { out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0); }
+  return out;
+}
+
+@vertex
+fn vs_veil(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
+  var out = vs_any(vi, in);
+  if (!is_veil(in.misc.w)) { out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0); }
+  return out;
+}
+
 // A veil (ObjectDef::veil: flame, smoke, glass) is not part of the solid picture. It is drawn afterwards into the
 // effects pictures, truly see-through: each of its slices hides this share of what is behind it and adds its own
 // colour, so a thin lick of flame is a faint wash and many cells one behind another build up to a dense core, with
@@ -376,6 +395,9 @@ fn fs_veil(in: Varying) -> Veil {
   if (lamp == 0u && g.grade_mul.w > 0.5) { colour = clamp(colour * g.grade_mul.rgb + g.grade_add.rgb / 255.0, vec3<f32>(0.0), vec3<f32>(1.0)); }
   var out: Veil;
   out.fx = vec4<f32>(colour * VEIL_ALPHA, VEIL_ALPHA);
-  out.glow = select(vec4<f32>(0.0), vec4<f32>(colour * VEIL_ALPHA, VEIL_ALPHA), lamp == 1u);
+  // A shining veil lights what is round it. With the light grid on, the grid does that (glow.rs pours every
+  // shining object into it), and the screen halo is left out: it reads hundreds of pixels for every pixel near a
+  // flame, which is what a phone's frame rate fell on. Without the grid the halo is all the light there is.
+  out.glow = select(vec4<f32>(0.0), vec4<f32>(colour * VEIL_ALPHA, VEIL_ALPHA), lamp == 1u && g.grid.w < 0.5);
   return out;
 }

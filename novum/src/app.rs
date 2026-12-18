@@ -879,6 +879,8 @@ struct Demo {
     frame: usize,
     /// Since the title was last written: frames, build ms.
     tally: (usize, f32, Instant),
+    /// Ms the processor spent in `frame` since the tally began.
+    cpu_sum: f32,
     gpu_ms: f32,
 }
 
@@ -989,6 +991,7 @@ impl App<'_> {
             frame: 0,
             tally: (0, 0.0, now),
             gpu_ms: 0.0,
+            cpu_sum: 0.0,
         })
     }
 }
@@ -1131,6 +1134,7 @@ impl Demo {
 
         self.tally.0 += 1;
         self.tally.1 += build;
+        self.cpu_sum += now.elapsed().as_secs_f32() * 1e3;
         let since = self.tally.2.elapsed().as_secs_f32();
         if since >= 0.5 {
             let n = self.tally.0 as f32;
@@ -1143,9 +1147,10 @@ impl Demo {
             // a page with an element called "fps" is told how fast the game really runs
             #[cfg(target_arch = "wasm32")]
             if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("fps")) {
-                e.set_text_content(Some(&format!("{:.0} fps | {:.1} ms to build a frame | picture {} x {} px", n / since, self.tally.1 / n, w, h)));
+                e.set_text_content(Some(&format!("{:.0} fps | processor {:.1} ms a frame | {} slices | picture {} x {} px", n / since, self.cpu_sum / n, self.instances.len(), w, h)));
             }
             self.tally = (0, 0.0, Instant::now());
+            self.cpu_sum = 0.0;
         }
     }
 }
