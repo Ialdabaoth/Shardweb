@@ -171,6 +171,9 @@ fn main() {
     person("smith", &[sheet(&people::Pose::default())], 8, &glow, &mut out);
     person("smith-idle", &(0..4).map(|k| sheet(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
     person("smith-walk", &(0..8).map(|k| sheet(&people::walk(k))).collect::<Vec<_>>(), 10, &glow, &mut out);
+    for k in 0..people::LOCKS.len() {
+        person(&format!("lock-{k}"), &[people::lock(k)], 8, &[], &mut out);
+    }
     // twice as fine (Heph 2026-12-18: try 2x before deciding the world's pixel density)
     person("smith-2x", &[people::smith(&people::Pose::default()).sheet_at(60, 60, 72, 2)], 8, &glow, &mut out);
     person("smith-2x-idle", &(0..4).map(|k| people::smith(&people::idle(k)).sheet_at(60, 60, 72, 2)).collect::<Vec<_>>(), 5, &glow, &mut out);

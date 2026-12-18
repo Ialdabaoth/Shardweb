@@ -206,11 +206,13 @@ pub struct Pose {
     pub turn: [[f32; 3]; BONES],
     pub shift: V3,
     pub tool_on: usize,
+    /// Draw the tail past its root (false: the game hangs it as a spring chain of `lock` objects).
+    pub tail: bool,
 }
 
 impl Default for Pose {
     fn default() -> Pose {
-        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R }
+        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true }
     }
 }
 
@@ -430,7 +432,7 @@ pub fn smith(pose: &Pose) -> Figure {
     p.push(tube(add(ring, [-0.5, 0.0, 0.0]), add(ring, [0.5, -0.9, 0.5]), 1.5, 1.5, Mat::Bronze));
     let tail = [add(ring, [0.0, -0.8, 0.6]), add(ring, [0.0, -3.0, 1.4]), add(ring, [0.3, -4.6, -1.0]), add(ring, [0.6, -5.0, -5.0]), add(ring, [0.3, -4.4, -9.0]), add(ring, [-0.2, -3.6, -12.0])];
     let radii = [1.5, 2.1, 2.2, 1.9, 1.4, 0.6];
-    for k in 0..tail.len() - 1 {
+    for k in 0..if pose.tail { tail.len() - 1 } else { 1 } {
         for dx in [-0.9f32, 0.9] {
             let spread = 1.0 + 0.6 * k as f32 / tail.len() as f32;
             p.push(tube(add(tail[k], [dx * spread, 0.0, 0.0]), add(tail[k + 1], [dx * spread * 1.1, 0.0, 0.0]), radii[k] * 1.15, radii[k + 1] * 1.15, Mat::Hair));
@@ -618,6 +620,7 @@ pub fn walk(k: usize) -> Pose {
     p.turn[LOWER_L] = [0.5, 0.0, 0.0];
     p.turn[LOWER_R] = [0.5, 0.0, 0.0];
     p.tool_on = TORSO;
+    p.tail = false;
     // the hammer slung across her back, head up behind the left shoulder
     p.turn[TOOL] = SLUNG;
     p
@@ -625,3 +628,22 @@ pub fn walk(k: usize) -> Pose {
 
 /// The hammer's turn about the right hand's rest place when slung on the back (tool riding the torso).
 pub const SLUNG: [f32; 3] = [-1.9, -0.6, 0.0];
+
+/// Where the Smith's tail leaves its root, in the figure's own space at rest (front +y), and how thick each lock of
+/// the hanging chain is: the game hangs `lock(k)` objects from here as a spring chain.
+pub fn tail_root() -> V3 {
+    [0.0, -8.3, 27.4]
+}
+pub const LOCKS: [f32; 5] = [3.0, 3.0, 2.6, 2.0, 1.2];
+/// Slices between one lock's middle and the next.
+pub const LOCK_GAP: f32 = 3.0;
+
+/// One lock of hair: a blob a little wider than deep (two strands side by side), shaded like the figure's hair.
+pub fn lock(k: usize) -> Sheet {
+    let r = LOCKS[k];
+    let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
+    let h = (2.0 * r).ceil() as usize + 2;
+    let c = (2.0 * r).ceil() as usize + 2;
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0] };
+    fig.sheet(w, h, c)
+}

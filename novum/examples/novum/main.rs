@@ -348,6 +348,11 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     put("swordsman-idle", centre, 0.0)?;
     put("person-smith-idle", [centre[0] + 60.0, centre[1] - 4.0], 0.0)?;
     let walker = put("person-smith-walk", [centre[0], centre[1] + 30.0], 0.0)?;
+    // her tail: a chain of locks hung from its root, swinging as she moves (people.rs `lock`)
+    let mut locks = Vec::new();
+    for k in 0..people::LOCKS.len() {
+        locks.push(put(&format!("person-lock-{k}"), [centre[0], centre[1] + 30.0], 0.0)?);
+    }
     for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern", "grown-tuft"].iter().enumerate() {
         let _ = put(id, [30.0 + k as f32 * 37.0, 108.0 - (k % 2) as f32 * 80.0], k as f32);
     }
@@ -355,13 +360,79 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
     scene.lights.push(Light { pos: [170.0, 70.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
     scene.focus = [110.0, 62.0];
-    Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0 })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+    let spacing = app::tilted(40.0).1;
+    let chain = Chain::new(locks, people::LOCK_GAP);
+    Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0, chain, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 struct RingWalk {
     walker: usize,
     centre: [f32; 2],
     t: f32,
+    chain: Chain,
+    spacing: f32,
+}
+
+/// A spring chain (hair, a scarf, a charm's cord): points in the world (x, y in px, z in slices), the first held
+/// at its root, the rest falling, lagging and swinging, each kept its gap from the one before (Verlet).
+struct Chain {
+    objects: Vec<usize>,
+    now: Vec<[f32; 3]>,
+    was: Vec<[f32; 3]>,
+    gap: f32,
+}
+
+/// Slices a second squared the locks fall at, and how much of their speed they keep each step.
+const CHAIN_FALL: f32 = 260.0;
+const CHAIN_KEEP: f32 = 0.92;
+
+impl Chain {
+    fn new(objects: Vec<usize>, gap: f32) -> Chain {
+        let n = objects.len() + 1;
+        Chain { objects, now: vec![[0.0; 3]; n], was: vec![[0.0; 3]; n], gap }
+    }
+    /// Moves the chain on by `dt` with its root at `root`, `back` the way behind the body (unit, in the world); the
+    /// locks are drawn between the points.
+    fn step(&mut self, scene: &mut Scene, root: [f32; 3], back: [f32; 2], turn: f32, spacing: f32, dt: f32) {
+        if self.now[0] == [0.0; 3] {
+            // first step: hang straight down behind the root
+            for (k, p) in self.now.iter_mut().enumerate() {
+                *p = [root[0] + back[0] * k as f32 * 1.2, root[1] + back[1] * k as f32 * 1.2, root[2] - k as f32 * self.gap];
+            }
+            self.was = self.now.clone();
+        }
+        self.now[0] = root;
+        self.was[0] = root;
+        for k in 1..self.now.len() {
+            let (p, q) = (self.now[k], self.was[k]);
+            // a light pull back from the body, so the tail hangs off the back of the head rather than through it
+            let push = [back[0] * 30.0, back[1] * 30.0];
+            self.was[k] = p;
+            self.now[k] = [
+                p[0] + (p[0] - q[0]) * CHAIN_KEEP + push[0] * dt * dt,
+                p[1] + (p[1] - q[1]) * CHAIN_KEEP + push[1] * dt * dt,
+                p[2] + (p[2] - q[2]) * CHAIN_KEEP - CHAIN_FALL * dt * dt,
+            ];
+        }
+        for _ in 0..4 {
+            for k in 1..self.now.len() {
+                let (a, b) = (self.now[k - 1], self.now[k]);
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
+                let f = self.gap / l;
+                self.now[k] = [a[0] + d[0] * f, a[1] + d[1] * f, a[2] + d[2] * f];
+            }
+        }
+        for (k, &o) in self.objects.iter().enumerate() {
+            let (a, b) = (self.now[k], self.now[k + 1]);
+            let m = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+            let half = ((2.0 * people::LOCKS[k]).ceil() + 2.0) * 0.5;
+            let obj = &mut scene.objects[o];
+            obj.pos = [m[0], m[1]];
+            obj.alt = (m[2] - half).max(0.0) * spacing;
+            obj.turn = turn;
+        }
+    }
 }
 
 /// px a second: about what her stride covers at ten frames a second.
@@ -381,6 +452,15 @@ impl Play for RingWalk {
         let turn = susuki::scene::facing(dir);
         let step = std::f32::consts::FRAC_PI_4;
         o.turn = if std::env::var("WALK_FREE").is_ok() { turn } else { (turn / step).round() * step };
+        // the tail's root, carried round with the body (and bobbing with the walk: down as the feet are apart)
+        let (pos, turn) = (o.pos, o.turn);
+        let frame = ((self.t * 10.0).floor() as usize) % 8;
+        let bob = 0.7 * (frame as f32 / 8.0 * std::f32::consts::TAU).cos().abs() - 0.7;
+        let r = people::tail_root();
+        let (sn, cs) = turn.sin_cos();
+        let root = [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2] + bob];
+        let back = [sn, -cs];
+        self.chain.step(scene, root, back, turn, self.spacing, dt);
     }
     fn done(&self) -> bool {
         self.t * RING_SPEED > std::f32::consts::TAU * RING_R
