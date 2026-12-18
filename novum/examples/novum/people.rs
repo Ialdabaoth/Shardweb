@@ -999,7 +999,10 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     if look.tool == Tool::Tower {
         // the tower shield on the left arm: a tall curved board, a boss and bands of trim
         // (Heph 2026-12-18: "make her shield huge, like, tower shield size": from her ankles to her chin)
-        let c = add(lhand, [-4.6, 2.6, 0.0]);
+        // carried as a scutum is (Heph 2026-12-18: "how would someone actually carry a shield like that?"): one
+        // grip behind the boss, in the middle of the board, the arm hanging straight like carrying a case, so
+        // the board stands before the hand and the weight is on the shoulder
+        let c = add(lhand, [-0.4, 2.5, -1.0]);
         // a slab, not a sheet (Heph: "too flat"): thick board, heavier rim standing proud of it, a fat boss,
         // and the two edges swept back so it reads as curved round her
         p.push(ell(add(c, [0.0, 1.7, 1.0]), [1.9, 1.1, 1.9], Mat::Bronze));
@@ -1232,7 +1235,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
     }
     let face2 = anime_face2(look.iris, [222, 120, 96]);
-    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-4.6, 2.6, 0.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal }
+    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -1561,8 +1564,10 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[PELVIS] = [0.0, 0.0, -0.15];
             plus(&mut p, HEAD, [-0.1, 0.0, 0.15]);
             plus(&mut p, TORSO, [-0.12, 0.0, 0.0]);
-            p.turn[UPPER_L] = [0.3, -0.85, 0.0];
-            p.turn[LOWER_L] = [-0.3, 0.85, 0.0];
+            // the board hangs from a straight left arm, carried a little forward so it clears her knee; the
+            // forearm undoes what the shoulder does, so the board stays upright
+            p.turn[UPPER_L] = [0.42, -0.2, 0.0];
+            p.turn[LOWER_L] = [-0.42, 0.2, 0.0];
             p.turn[UPPER_R] = [-0.3, 0.95, 0.0];
             p.turn[LOWER_R] = [0.7, -0.2, 0.0];
         }
@@ -2053,18 +2058,18 @@ pub fn red_kata(k: usize) -> Pose {
             &[
                 (THIGH_R, [0.85, 0.8, 0.0]), (THIGH_L, [0.85, -0.8, 0.0]), (SHIN_R, [-1.7, -0.36, 0.0]), (SHIN_L, [-1.7, 0.36, 0.0]),
                 (FOOT_R, [0.85, -0.44, 0.6]), (FOOT_L, [0.85, 0.44, -0.6]), (PELVIS, [0.0, 0.0, -0.5]), (TORSO, [-0.3 + 0.12 * hit, 0.0, 0.0]),
-                (HEAD, [0.1, 0.0, 0.5]), (UPPER_L, [1.25, 0.25, 0.0]), (LOWER_L, [-1.25, 0.0, 0.0]), (UPPER_R, [-0.6, 0.5, 0.0]), (LOWER_R, [0.9, 0.0, 0.0]),
+                (HEAD, [0.1, 0.0, 0.5]), (UPPER_L, [1.0, 0.15, 0.0]), (LOWER_L, [-0.7, -0.15, 0.0]), (UPPER_R, [-0.6, 0.5, 0.0]), (LOWER_R, [0.9, 0.0, 0.0]),
             ],
             [0.0, 1.6 - 0.9 * hit, 0.0],
         )
     };
-    let wind = with(&rest, &[(TORSO, [0.3, 0.0, 0.45]), (HEAD, [0.0, 0.0, -0.3]), (UPPER_R, [3.0, 0.5, 0.0]), (LOWER_R, [0.6, 0.0, 0.0]), (TOOL, [0.9, 0.0, 0.0]), (UPPER_L, [0.5, 0.3, 0.0]), (LOWER_L, [-0.3, 0.0, 0.0])], [0.0, -1.2, 0.0]);
+    let wind = with(&rest, &[(TORSO, [0.3, 0.0, 0.45]), (HEAD, [0.0, 0.0, -0.3]), (UPPER_R, [3.0, 0.5, 0.0]), (LOWER_R, [0.6, 0.0, 0.0]), (TOOL, [0.9, 0.0, 0.0]), (UPPER_L, [0.5, 0.2, 0.0]), (LOWER_L, [-0.8, -0.2, 0.0])], [0.0, -1.2, 0.0]);
     let chop = with(
         &rest,
         &[
             (THIGH_R, [1.05, 0.5, 0.0]), (SHIN_R, [-1.3, -0.2, 0.0]), (FOOT_R, [0.25, 0.0, 0.4]), (THIGH_L, [-0.5, -0.6, 0.0]), (SHIN_L, [-0.5, 0.3, 0.0]), (FOOT_L, [0.9, 0.0, -0.6]),
             (PELVIS, [0.0, 0.0, 0.2]), (TORSO, [-0.55, 0.0, -0.3]), (HEAD, [0.4, 0.0, 0.0]), (UPPER_R, [1.0, 0.1, 0.0]), (LOWER_R, [0.0; 3]), (TOOL, [1.5, 0.0, 0.0]),
-            (UPPER_L, [-0.3, -0.5, 0.0]), (LOWER_L, [0.0; 3]),
+            (UPPER_L, [-0.2, -0.45, 0.0]), (LOWER_L, [0.75, 0.45, 0.0]),
         ],
         [0.0, 2.6, 0.0],
     );
@@ -2074,7 +2079,7 @@ pub fn red_kata(k: usize) -> Pose {
             &[
                 (THIGH_R, [0.08, 0.5, 0.0]), (THIGH_L, [0.08, -0.5, 0.0]), (SHIN_R, [-0.16, -0.22, 0.0]), (SHIN_L, [-0.16, 0.22, 0.0]), (FOOT_R, [0.08, -0.28, 0.6]), (FOOT_L, [0.08, 0.28, -0.6]),
                 (PELVIS, [0.0; 3]), (TORSO, [0.22 + 0.04 * w, 0.0, 0.0]), (HEAD, [0.3, 0.0, 0.0]), (UPPER_R, [2.9, 0.45, 0.0]), (LOWER_R, [0.1, 0.0, 0.0]), (TOOL, [3.0, 0.0, 0.0]),
-                (UPPER_L, [0.2, -0.55, 0.0]), (LOWER_L, [0.0; 3]),
+                (UPPER_L, [0.3, -0.3, 0.0]), (LOWER_L, [-0.5, 0.3, 0.0]),
             ],
             [0.0; 3],
         )
