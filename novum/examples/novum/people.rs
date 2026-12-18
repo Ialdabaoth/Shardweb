@@ -282,7 +282,7 @@ impl Rigid {
     fn then(&self, inner: &Rigid) -> Rigid {
         Rigid { m: mmul(&self.m, &inner.m), t: add(mv(&self.m, inner.t), self.t) }
     }
-    fn inverse(&self) -> Rigid {
+    pub fn inverse(&self) -> Rigid {
         let m = [[self.m[0][0], self.m[1][0], self.m[2][0]], [self.m[0][1], self.m[1][1], self.m[2][1]], [self.m[0][2], self.m[1][2], self.m[2][2]]];
         let t = mv(&m, self.t);
         Rigid { m, t: [-t[0], -t[1], -t[2]] }
@@ -411,7 +411,14 @@ impl Figure {
                         v ^= v >> 12;
                         (v & 0xffff) as f32 / 65535.0 - 0.5
                     };
-                    let (dx, dy, dz) = (p[0] - self.head[0], p[1] - self.head[1], p[2] - self.head[2]);
+                    // painted where the part is at rest, so the detail rides the limb and does not swim as it moves
+                    let q = match part {
+                        Shape::Moved(_, back) => back.apply(p),
+                        _ => p,
+                    };
+                    let (qx, qy, qz) = ((q[0] * r + 64.0).floor() as i32, (q[1] * r + 64.0).floor() as i32, (q[2] * r).floor() as i32);
+                    let rest_head = self.carry.inverse().apply(self.head);
+                    let (dx, dy, dz) = (q[0] - rest_head[0], q[1] - rest_head[1], q[2] - rest_head[2]);
                     let tex = match m {
                         // strands run down from the crown: bands by the angle round the head, and a ring of shine
                         Mat::Hair => {
@@ -421,14 +428,14 @@ impl Figure {
                             strand + ring
                         }
                         // soft folds across the cloth, slanting down
-                        Mat::Shirt => ((p[0] * 1.5 + p[2] * 0.9).sin()) * 0.08,
-                        Mat::Trousers => ((p[0] * 2.2).sin()) * 0.07 + hash(x, y, z / 2) * 0.05,
+                        Mat::Shirt => ((q[0] * 1.5 + q[2] * 0.9).sin()) * 0.08,
+                        Mat::Trousers => ((q[0] * 2.2).sin()) * 0.07 + hash(qx, qy, qz / 2) * 0.05,
                         // grain, and worn lighter where it bulges toward us
-                        Mat::Apron => hash(x / 2, y, z / 2) * 0.12 + if (p[2] * 1.4).sin() > 0.86 { -0.1 } else { 0.0 },
-                        Mat::Boots | Mat::Gloves => hash(x, y, z) * 0.08 - 0.1,
-                        Mat::Iron => hash(x, y, z) * 0.1 + if hash(x / 2, y / 2, z / 2) > 0.38 { -0.12 } else { 0.0 },
-                        Mat::Wood => ((p[2] * 2.6).sin()) * 0.08,
-                        Mat::Bronze => hash(x, y, z) * 0.08,
+                        Mat::Apron => hash(qx / 2, qy, qz / 2) * 0.12 + if (q[2] * 1.4).sin() > 0.86 { -0.1 } else { 0.0 },
+                        Mat::Boots | Mat::Gloves => hash(qx, qy, qz) * 0.08 - 0.1,
+                        Mat::Iron => hash(qx, qy, qz) * 0.1 + if hash(qx / 2, qy / 2, qz / 2) > 0.38 { -0.12 } else { 0.0 },
+                        Mat::Wood => ((q[2] * 2.6).sin()) * 0.08,
+                        Mat::Bronze => hash(qx, qy, qz) * 0.08,
                         _ => 0.0,
                     };
                     // the light alone moves a surface through the three upper tones; the darkest is kept for what is painted
