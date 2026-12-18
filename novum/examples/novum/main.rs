@@ -3197,9 +3197,11 @@ impl Play for Meadow {
         }
         // the grass and flowers part round her feet
         scene.pushers.clear();
+        scene.pusher_alt.clear();
         let mut mobs = Vec::new();
         if self.mage.is_none() {
             scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 15.0, strength: 0.9 });
+            scene.pusher_alt.push(alt * self.spacing);
             mobs.push(self.pos);
         } else {
             // the mage has the meadow to himself
@@ -3235,6 +3237,7 @@ impl Play for Meadow {
             let times = people::CAST_TIMES;
             mobs.push(at);
             scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 14.0, strength: 0.8 });
+            scene.pusher_alt.push(*base);
             if let Caster::Red(r) = spell {
                 // each stomp and the chop shove the grass away; the gold lifts it
                 let span = people::RED_FRAMES as f32 / people::RED_FPS;

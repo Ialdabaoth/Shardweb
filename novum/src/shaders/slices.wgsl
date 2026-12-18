@@ -31,6 +31,7 @@ struct Globals {
   sight: vec4<f32>,    // Scene::sight: cell size in world px, 1 when on, knee height of stub walls in slices
   mood: vec4<f32>,
   grid: vec4<f32>,     // the light grid (glow.rs): w is 1 when it is on
+  pusher_alt: array<vec4<f32>, 4>,   // the ground's height in px under each pusher
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
@@ -90,8 +91,8 @@ const TREAD_SHADE: f32 = 0.55;
 // A window on whoever stands behind something: every pusher is somebody (the game makes one for each fighter), and
 // where a slice would cover a pusher's body most of its pixels are left out, in a pattern, so the body shows through
 // and what covers it can still be made out. The body is taken for an upright oval BODY px above the feet.
-const BODY: vec2<f32> = vec2<f32>(11.0, 20.0);   // half its width and half its height, with a little room
-const BODY_UP: f32 = 15.0;                        // its middle, px above the feet
+const BODY: vec2<f32> = vec2<f32>(14.0, 28.0);   // half its width and half its height, with a little room
+const BODY_UP: f32 = 24.0;                        // its middle, px above the feet
 
 // Where a place in the world is on screen, as the vertex shader puts an object's anchor.
 fn on_screen(at: vec2<f32>) -> vec2<f32> {
@@ -210,7 +211,7 @@ fn vs_any(vi: u32, in: Instance) -> Varying {
     let reach = length(max(abs(lo), abs(hi))) * length(quad) + BODY.y;
     let count = min(i32(g.wind2.z), 16);
     for (var i = 0; i < count; i++) {
-      let body = on_screen(g.pushers[i].xy) - vec2<f32>(0.0, BODY_UP);
+      let body = on_screen(g.pushers[i].xy) - vec2<f32>(0.0, BODY_UP + g.pusher_alt[i / 4][i % 4]);
       let d = c - body;
       if (g.pushers[i].w > 0.0 && dot(d, d) < reach * reach) { hides |= 1u << u32(i); }
     }
@@ -281,11 +282,12 @@ fn fs(in: Varying) -> Targets {
     let px = vec2<i32>(in.pos.xy);
     for (var i = 0u; i < 16u; i++) {
       if ((in.hides & (1u << i)) == 0u) { continue; }
-      let feet = on_screen(g.pushers[i].xy);
+      let alt = g.pusher_alt[i / 4u][i % 4u];
+      let feet = on_screen(g.pushers[i].xy) - vec2<f32>(0.0, alt);
       // This pixel of the body is so many px above the feet. The slice is in front of it only if it is raised
       // further than that: then the place on the ground it stands over is nearer the camera than the feet.
       let up = feet.y - in.pos.y;
-      if (in.lift <= up + 3.0) { continue; }
+      if (in.lift - alt <= up + 3.0) { continue; }
       let d = (in.pos.xy - (feet - vec2<f32>(0.0, BODY_UP))) / BODY;
       let far = dot(d, d);
       if (far >= 1.0) { continue; }

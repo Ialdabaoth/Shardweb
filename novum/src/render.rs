@@ -134,6 +134,8 @@ pub struct Globals {
     pub mood: [f32; 4],
     /// The light grid (`Scene::glow`): the world px of its corner x, y, the slice its lowest cells start at, 1 when on.
     pub grid: [f32; 4],
+    /// `Scene::pusher_alt`: the ground's height in px under each pusher, four to a row.
+    pub pusher_alt: [[f32; 4]; 4],
 }
 
 /// The passes `Renderer::pass_times` reports, in order.

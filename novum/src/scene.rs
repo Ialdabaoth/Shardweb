@@ -394,6 +394,9 @@ pub struct Scene {
     /// Filled by whoever moves the things that push: clear it and push the current ones each frame.
     /// Only the first `render::MAX_PUSHERS` (16) reach the GPU.
     pub pushers: Vec<Pusher>,
+    /// How high the ground is under each pusher, in px (same order; missing ones count as 0). The window that shows a
+    /// body behind a tree or a wall is measured from there, so it stays on a body that stands on a hill.
+    pub pusher_alt: Vec<f32>,
     /// A cutaway: within `radius` px of `pos` on the ground, nothing higher than `height` px is drawn, so whoever walks
     /// under a roof (a cave, a house) is seen inside. `None`: nothing is cut.
     pub cut: Option<Cut>,
@@ -547,6 +550,7 @@ impl Scene {
             dither: Dither::default(),
             wind: Wind::default(),
             pushers: Vec::new(),
+            pusher_alt: Vec::new(),
             cut: None,
             sight: None,
             lamps_by_day: 0.0,

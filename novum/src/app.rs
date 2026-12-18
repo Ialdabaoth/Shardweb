@@ -370,10 +370,16 @@ impl Setup {
 /// Builds the scene the arguments ask for. Called again when a game starts again.
 pub type Make<'a> = &'a dyn Fn(&Args, &Assets) -> Result<Setup, String>;
 
-/// A camera middle on whole px: a game's camera glides after the player, and between whole px every object would
-/// snap to the picture's pixels at a different moment and the scene would shimmer.
-pub fn whole(c: [f32; 2]) -> [f32; 2] {
-    [c[0].round(), c[1].round()]
+/// A camera middle on whole px OF THE PICTURE: a game's camera glides after the player, and between whole px every
+/// object would snap to the picture's pixels at a different moment and the scene would shimmer. The picture's px are
+/// not the world's: up the screen a world px is only `squash` of one, and the camera may be turned, so the middle is
+/// rounded as it lands on screen and carried back (rounding it in the world left rocks and flowers a px out of step
+/// with each other whenever the camera moved up or down, Heph 2026-12-18).
+pub fn whole(c: [f32; 2], angle: f32, squash: f32) -> [f32; 2] {
+    let (s, k) = angle.sin_cos();
+    let q = squash.max(1e-3);
+    let on = [(c[0] * k - c[1] * s).round(), ((c[0] * s + c[1] * k) * q).round() / q];
+    [on[0] * k + on[1] * s, -on[0] * s + on[1] * k]
 }
 
 /// Moves a camera's middle toward `to`: nine tenths of the way in a quarter of a second.
@@ -480,6 +486,13 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
         grid: scene.glow.as_ref().map_or([0.0; 4], |g| g.globals()),
         sight: scene.sight.as_ref().map_or([1.0, 0.0, 0.0, 0.0], |s| [s.cell.max(0.01), 1.0, SIGHT_KNEE, s.fade.clamp(0.0, 1.0)]),
         mood: mood(),
+        pusher_alt: {
+            let mut a = [[0f32; 4]; 4];
+            for (i, h) in scene.pusher_alt.iter().take(MAX_PUSHERS.min(scene.pushers.len())).enumerate() {
+                a[i / 4][i % 4] = *h;
+            }
+            a
+        },
     }
 }
 
@@ -612,14 +625,14 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
         // how far the camera really is from the whole px the picture is drawn at
         let mut beside = [0.0, 0.0];
         let (center, angle) = if let Some((at, angle)) = directed {
-            let drawn = whole(at);
+            let drawn = whole(at, angle, squash);
             let (d, (s, c)) = ([at[0] - drawn[0], at[1] - drawn[1]], angle.sin_cos());
             beside = [d[0] * c - d[1] * s, (d[0] * s + d[1] * c) * squash];
             (drawn, angle)
         } else if args.fit {
             ([scene.world[0] * 0.5, scene.world[1] * 0.5 - 100.0], 0.0)
         } else if play.is_some() {
-            (whole([follower[0] + args.look[0], follower[1] + args.look[1]]), args.turn.to_radians())
+            (whole([follower[0] + args.look[0], follower[1] + args.look[1]], args.turn.to_radians(), squash), args.turn.to_radians())
         } else if !touring {
             // a still camera, so pictures saved at different times show only what the scene moves
             ([scene.focus[0] + args.look[0], scene.focus[1] + args.look[1]], args.turn.to_radians())
@@ -1094,7 +1107,7 @@ impl Demo {
         if self.keep_in {
             self.center = keep_in(self.center, [w as f32, h as f32], self.angle, squash, self.scene.world);
         }
-        let center = if self.play.is_some() { whole(self.center) } else { self.center };
+        let center = if self.play.is_some() { whole(self.center, self.angle, squash) } else { self.center };
         let cam = Camera { center, angle: self.angle, view: [w as f32, h as f32], squash, shake: self.scene.shake.offset };
         let t0 = Instant::now();
         let seen = self.scene.emit(assets, &cam, &Options { spacing, top_first }, &mut self.instances);
