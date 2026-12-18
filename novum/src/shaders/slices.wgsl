@@ -144,10 +144,13 @@ fn lean(at: vec2<f32>) -> vec4<f32> {
     let d = at - p.xy;
     let dist = length(d);
     if (dist < p.z) {
+      // (a negative strength is a force, a gust or a blast, not a body: it leans what it meets as hard, but
+      // treads nothing down and nothing is made see-through for it)
       let near = 1.0 - dist / p.z;
-      l += d / max(dist, 0.001) * (near * near * p.w);
-      press += near * near * p.w;
-      tread = max(tread, min(near * 2.0, 1.0) * min(p.w, 1.0));
+      let hard = abs(p.w);
+      l += d / max(dist, 0.001) * (near * near * hard);
+      press += near * near * hard * select(1.0, 0.4, p.w < 0.0);
+      tread = max(tread, min(near * 2.0, 1.0) * clamp(p.w, 0.0, 1.0));
     }
   }
   let len = length(l);
@@ -208,7 +211,7 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
     for (var i = 0; i < count; i++) {
       let body = on_screen(g.pushers[i].xy) - vec2<f32>(0.0, BODY_UP);
       let d = c - body;
-      if (dot(d, d) < reach * reach) { hides |= 1u << u32(i); }
+      if (g.pushers[i].w > 0.0 && dot(d, d) < reach * reach) { hides |= 1u << u32(i); }
     }
     // what stands where a pusher stands is a body itself (a fighter drawn as a stack): bodies are never seen through
     for (var i = 0; i < count; i++) {

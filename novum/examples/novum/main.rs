@@ -2306,12 +2306,13 @@ impl Play for Meadow {
             mobs.push(at);
             scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 14.0, strength: 0.8 });
             if phase > times[1] && phase < times[2] {
-                scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0, at[1]], radius: 34.0, strength: 0.6 });
+                scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0, at[1]], radius: 34.0, strength: -0.6 });
             } else if phase >= times[2] && phase < times[3] + 0.3 {
                 let reach = ((phase - times[2]) * 5.0).min(1.0);
                 for k in 1..=5 {
                     let p = [at[0] + 8.0 + k as f32 * 22.0 * reach, at[1]];
-                    scene.pushers.push(susuki::scene::Pusher { pos: p, radius: 20.0 + 3.0 * k as f32, strength: 1.0 });
+                    // (a force, not a body: the plants lean away but none is trodden flat or seen through)
+                    scene.pushers.push(susuki::scene::Pusher { pos: p, radius: 20.0 + 3.0 * k as f32, strength: -1.0 });
                     mobs.push(p);
                 }
             }
