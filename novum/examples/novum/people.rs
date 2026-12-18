@@ -28,6 +28,8 @@ pub const GEM: [u8; 3] = [120, 255, 214];
 /// Slices above the head's middle where the face's top row (the lashes) is drawn.
 const FACE_UP: i32 = 1;
 const LASH: [u8; 3] = [46, 26, 40];
+/// A closed or half-closed lid: a soft warm line, not a black one (Heph: no black eyeliner).
+const LID: [u8; 3] = [132, 80, 86];
 pub const SHINE: [u8; 3] = [255, 252, 244];
 const BLUSH: [u8; 3] = [244, 150, 146];
 const MOUTH: [u8; 3] = [178, 92, 96];
@@ -42,11 +44,10 @@ pub fn anime_face2(iris: [[u8; 3]; 3], brow: [u8; 3]) -> Vec<(i32, i32, [u8; 3])
     for x in -8..=-5 {
         left.push((x, 2, brow));
     }
-    for x in -9..=-4 {
-        left.push((x, 0, LASH));
+    // no dark lash line over the eye: the top row is the iris's own dark tone
+    for x in -8..=-4 {
+        left.push((x, 0, iris[0]));
     }
-    left.push((-10, 0, LASH));
-    left.push((-9, -1, LASH));
     for (x, z, c) in [
         (-8, -1, SHINE), (-7, -1, SHINE), (-6, -1, iris[0]), (-5, -1, iris[0]), (-4, -1, iris[0]),
         (-8, -2, SHINE), (-7, -2, iris[0]), (-6, -2, iris[0]), (-5, -2, iris[0]), (-4, -2, iris[1]),
@@ -71,7 +72,7 @@ pub fn anime_face2(iris: [[u8; 3]; 3], brow: [u8; 3]) -> Vec<(i32, i32, [u8; 3])
 pub fn anime_face(iris: [[u8; 3]; 3]) -> Vec<(i32, i32, [u8; 3])> {
     // the left eye (x from the middle line, which runs between px -1 and 0); the right is its mirror
     let left = [
-        (-5, 0, LASH), (-4, 0, LASH), (-3, 0, LASH),
+        (-4, 0, iris[0]), (-3, 0, iris[0]),
         (-4, -1, SHINE), (-3, -1, iris[0]),
         (-4, -2, iris[2]), (-3, -2, iris[1]),
         (-5, -3, BLUSH), (-4, -3, BLUSH),
@@ -94,9 +95,9 @@ pub fn mood_face(iris: [[u8; 3]; 3], mood: Mood) -> Vec<(i32, i32, [u8; 3])> {
     let left: Vec<(i32, i32, [u8; 3])> = match mood {
         Mood::Open => return anime_face(iris),
         // a squeezed lid: a line bowed down at the outer end, blush right under it
-        Mood::Shut => vec![(-5, -2, LASH), (-4, -1, LASH), (-3, -1, LASH), (-5, -3, BLUSH), (-4, -3, BLUSH), (-3, -3, BLUSH)],
+        Mood::Shut => vec![(-5, -2, LID), (-4, -1, LID), (-3, -1, LID), (-5, -3, BLUSH), (-4, -3, BLUSH), (-3, -3, BLUSH)],
         // the lid drawn half over the iris: lash on the shine's row, the iris below
-        Mood::Smirk => vec![(-5, -1, LASH), (-4, -1, LASH), (-3, -1, LASH), (-4, -2, iris[1]), (-3, -2, iris[2]), (-5, -3, BLUSH)],
+        Mood::Smirk => vec![(-5, -1, LID), (-4, -1, LID), (-3, -1, LID), (-4, -2, iris[1]), (-3, -2, iris[2]), (-5, -3, BLUSH)],
     };
     let mut f = left.clone();
     f.extend(left.iter().map(|&(x, z, c)| (-1 - x, z, c)));
