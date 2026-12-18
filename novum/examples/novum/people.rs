@@ -1589,6 +1589,34 @@ pub fn stance_frames(who: &str) -> usize {
         _ => 16,
     }
 }
+/// The [pitch, spread] that points an upper arm along `to` in the world (x her right, y her front, z up; any
+/// length) whatever her hips, waist and chest are doing in `pose`: a hanging arm obeys gravity, not the ribs.
+fn hang(pose: &Pose, to: V3) -> [f32; 2] {
+    let chest = mmul(&rot(pose.turn[PELVIS]), &mmul(&rot(pose.turn[TORSO]), &rot(pose.turn[CHEST])));
+    let n = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-6);
+    let want = [to[0] / n, to[1] / n, to[2] / n];
+    let (mut best, mut span) = ([0.0f32, 0.0f32], 1.5f32);
+    for _ in 0..4 {
+        let (mid, mut near) = (best, f32::MAX);
+        for i in -10..=10 {
+            for j in -10..=10 {
+                let t = [mid[0] + i as f32 * span * 0.1, mid[1] + j as f32 * span * 0.1];
+                let m = mmul(&chest, &mmul(&rot([t[0], 0.0, 0.0]), &rot([0.0, -t[1], 0.0])));
+                let d = mv(&m, [0.0, 0.0, -1.0]);
+                let e = (d[0] - want[0]).powi(2) + (d[1] - want[1]).powi(2) + (d[2] - want[2]).powi(2);
+                if e < near {
+                    (near, best) = (e, t);
+                }
+            }
+        }
+        span *= 0.12;
+    }
+    best
+}
+
+/// The Monk's idle with her arms up in the kung fu guard and crane (v70/v71) instead of by her side.
+const MONK_IDLE_GUARD: bool = false;
+
 pub fn stance(who: &str, k: usize) -> Pose {
     let n = stance_frames(who);
     let u = (k % n) as f32 / n as f32;
@@ -1716,10 +1744,26 @@ pub fn stance(who: &str, k: usize) -> Pose {
             let (sh, el) = (e(w(0.95)), e(w(1.3)));
             let drag = (sh - el).max(0.0);
             let out = (sh * std::f32::consts::PI).sin();
-            p.turn[UPPER_L] = [1.15 - 0.8 * sh, -0.4 - 0.2 * sh - 0.2 * out, 0.0];
-            p.turn[LOWER_L] = [0.75 - 0.3 * el + 1.2 * drag, 0.0, -0.2];
-            p.turn[UPPER_R] = [-0.85 + 3.0 * sh, 0.2 + 0.1 * sh + 0.55 * out, 0.0];
-            p.turn[LOWER_R] = [1.95 - 1.0 * el + 0.9 * drag, 0.0, 0.5 * el];
+            if MONK_IDLE_GUARD {
+                p.turn[UPPER_L] = [1.15 - 0.8 * sh, -0.4 - 0.2 * sh - 0.2 * out, 0.0];
+                p.turn[LOWER_L] = [0.75 - 0.3 * el + 1.2 * drag, 0.0, -0.2];
+                p.turn[UPPER_R] = [-0.85 + 3.0 * sh, 0.2 + 0.1 * sh + 0.55 * out, 0.0];
+                p.turn[LOWER_R] = [1.95 - 1.0 * el + 0.9 * drag, 0.0, 0.5 * el];
+            } else {
+                // Arms by her side (Heph 2026-12-18: "the monk's arms being up just isnt serving us... May reverse
+                // later"): they hang a little out from the hips on soft elbows, and still take the end of the wave,
+                // one drifting forward as the other drifts back, the forearms trailing.
+                let swing = 0.14 * (sh - 0.5);
+                // (they hang from gravity, not from the chest: whatever the spine does, each upper arm is aimed at
+                // the ground in the world, drifting forward and back with the wave; the aim is a little inward
+                // because her elbows sit wider than her shoulders at rest, which leaves the arms just off the hips)
+                let l = hang(&p, [0.12 - 0.04 * out, 0.04 + swing, -1.0]);
+                let r = hang(&p, [-0.12 + 0.04 * out, 0.04 - swing, -1.0]);
+                p.turn[UPPER_L] = [l[0], l[1], 0.0];
+                p.turn[LOWER_L] = [0.28 + 0.3 * drag, 0.0, 0.0];
+                p.turn[UPPER_R] = [r[0], r[1], 0.0];
+                p.turn[LOWER_R] = [0.28 + 0.3 * drag, 0.0, 0.0];
+            }
         }
         // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
         "thief" => {
