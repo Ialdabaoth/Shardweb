@@ -1206,6 +1206,16 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     let grow = 1.3;
     let squash = |v: V3| [v[0] * build.xy, v[1] * build.xy, v[2] * build.z];
     let pose = &Pose { shift: mul(pose.shift, build.shift), ..*pose };
+    // A pose that says nothing of the chest has its waist's bend shared up the spine, so every lean, twist and
+    // crouch is a curve and not a hinge at the hips (Heph 2026-12-18, after the Monk: "Now do everybody").
+    let mut curled = *pose;
+    if curled.turn[CHEST] == [0.0; 3] {
+        for j in 0..3 {
+            curled.turn[CHEST][j] = 0.5 * pose.turn[TORSO][j];
+            curled.turn[TORSO][j] = 0.62 * pose.turn[TORSO][j];
+        }
+    }
+    let pose = &curled;
     // what sits above the waist rides the chest
     for (q, bone) in p.iter().zip(bones.iter_mut()) {
         if *bone == TORSO && q.shape.middle()[2] > 15.6 {
@@ -1587,6 +1597,9 @@ pub fn stance(who: &str, k: usize) -> Pose {
     // the chest tips forward as the body sinks, the head staying level a beat behind
     p.turn[TORSO] = [-0.14 * amp * (0.5 - 0.5 * late), 0.0, 0.0];
     p.turn[HEAD] = [0.1 * amp * (0.5 - 0.5 * later), 0.0, 0.0];
+    // the bend runs up the spine like a wave: waist, then chest, then head (never exactly nothing, so the
+    // chest is always this pose's own)
+    p.turn[CHEST] = [0.13 * amp * (0.5 - 0.5 * later) - 0.05 * amp - 0.001, 0.0, 0.0];
     // loose shoulders: elbows well off the ribs, the arms pumping late
     let swing = amp * (0.5 - 0.5 * later);
     p.turn[UPPER_R] = [0.1, 0.38 + 0.16 * swing, 0.0];
@@ -1608,17 +1621,22 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[PELVIS] = [0.0, 0.0, -0.15];
             plus(&mut p, HEAD, [-0.1, 0.0, 0.15]);
             plus(&mut p, TORSO, [-0.12, 0.0, 0.0]);
+            // shoulders rolled forward over the board, a bull's hunch; she breathes with her whole back
+            plus(&mut p, CHEST, [-0.14, 0.0, -0.12]);
             // the board hangs from a straight left arm, carried a little forward so it clears her knee; the
             // forearm undoes what the shoulder does, so the board stays upright
             p.turn[UPPER_L] = [0.42, -0.2, 0.0];
-            p.turn[LOWER_L] = [-0.42, 0.2, 0.0];
+            p.turn[LOWER_L] = [-0.42 - p.turn[TORSO][0] - p.turn[CHEST][0], 0.2, 0.0];
             p.turn[UPPER_R] = [-0.3, 0.95, 0.0];
             p.turn[LOWER_R] = [0.7, -0.2, 0.0];
         }
         // watchful: upright and still, a hand at his chin; the head sweeps wide from side to side, tilting
         "sage" => {
             plus(&mut p, HEAD, [0.04 + 0.08 * (2.0 * a).cos(), 0.14 * b, 0.8 * b]);
-            plus(&mut p, TORSO, [0.04, 0.0, 0.2 * late]);
+            // (the look runs down him: eyes, head, then the shoulders come round after, then the waist)
+            plus(&mut p, TORSO, [0.04, 0.0, 0.12 * later]);
+            plus(&mut p, CHEST, [0.06, 0.0, 0.38 * late]);
+            p.shift = [0.5 * later, 0.0, 0.0];
             p.turn[UPPER_R] = [0.35, -0.3, 0.0];
             p.turn[LOWER_R] = [1.35, 0.0, 0.6];
             p.turn[TOOL] = [-0.4, 0.0, 0.0];
@@ -1660,20 +1678,26 @@ pub fn stance(who: &str, k: usize) -> Pose {
         "thief" => {
             p.turn[FOOT_R][0] -= 0.35;
             p.turn[FOOT_L][0] -= 0.35;
-            p.shift = [0.6 * b, -0.6, 0.0];
-            p.turn[PELVIS] = [0.0, 0.0, 0.4];
-            plus(&mut p, TORSO, [-0.25, 0.0, 0.35]);
+            // a cat's weave: the weight pours from one bent leg to the other, the hips leading, the ribs
+            // sliding the other way over them, the head last
+            p.shift = [1.7 * b, -0.6, 0.0];
+            p.turn[PELVIS] = [0.0, 0.16 * b, 0.4 + 0.15 * b];
+            plus(&mut p, TORSO, [-0.22, -0.12 * b, 0.2]);
+            plus(&mut p, CHEST, [-0.22, -0.14 * late, 0.25 - 0.3 * late]);
             plus(&mut p, HEAD, [0.3, 0.0, -0.75 + if u >= 0.62 && u < 0.9 { 1.1 } else { 0.0 }]);
             p.turn[UPPER_R] = [-0.75, 0.6, 0.0];
             p.turn[LOWER_R] = [1.1, 0.0, 0.0];
             p.turn[TOOL] = [2.4, 0.0, 0.0];
-            p.turn[UPPER_L] = [1.0 + 0.2 * swing, -0.5, 0.0];
-            p.turn[LOWER_L] = [0.9, 0.0, 0.0];
+            // the free hand feels the air out in front, low and wide
+            p.turn[UPPER_L] = [0.9 + 0.3 * later, -0.6 - 0.3 * late, 0.0];
+            p.turn[LOWER_L] = [0.7 + 0.3 * swing, 0.0, 0.0];
         }
         // gentle: feet together, the crook upright before her in both hands, head tilting, a slow wide sway
         "white-mage" => {
-            p.shift = [0.8 * b, 0.0, 0.0];
+            p.shift = [1.0 * b, 0.0, 0.0];
             plus(&mut p, TORSO, [0.0, -0.09 * b, 0.0]);
+            // a reed in a breeze: the sway climbs her, chest after waist, head after chest
+            plus(&mut p, CHEST, [0.06, -0.1 * late, 0.08 * late]);
             plus(&mut p, HEAD, [-0.04, 0.2 + 0.1 * late, 0.0]);
             p.turn[UPPER_R] = [0.5, -0.35, 0.0];
             p.turn[LOWER_R] = [0.9, 0.0, 0.4];
@@ -1683,11 +1707,15 @@ pub fn stance(who: &str, k: usize) -> Pose {
         }
         // studious: a finger pushing his glasses up, the wand out wide and drawing big circles
         "black-mage" => {
-            plus(&mut p, TORSO, [0.08, 0.0, -0.15]);
-            plus(&mut p, HEAD, [0.06, -0.06, 0.15]);
+            // he rocks back on his heels as the wand comes round the top of its circle and leans in after it
+            // as it comes down, the whole spine following the wand hand
+            p.shift = [0.5 * b, -0.7 * a.cos(), 0.0];
+            plus(&mut p, TORSO, [0.08 + 0.08 * a.cos(), 0.0, -0.15]);
+            plus(&mut p, CHEST, [0.1 + 0.14 * a.cos(), -0.08 * b, -0.1 + 0.3 * b]);
+            plus(&mut p, HEAD, [0.06, -0.06, 0.15 - 0.15 * late]);
             p.turn[UPPER_L] = [0.7, 0.45, 0.0];
             p.turn[LOWER_L] = [2.25 + if u < 0.2 { 0.2 } else { 0.0 }, 0.0, -0.35];
-            p.turn[UPPER_R] = [0.6 + 0.25 * a.cos(), 0.7 + 0.25 * b, 0.0];
+            p.turn[UPPER_R] = [0.9 + 0.55 * a.cos(), 0.75 + 0.4 * b, 0.0];
             p.turn[LOWER_R] = [1.0, 0.0, 0.0];
             p.turn[TOOL] = [0.45 * a.cos(), 0.45 * b, 0.0];
         }
@@ -1697,7 +1725,11 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.shift = [0.6 * b, 0.0, 0.0];
             p.turn[PELVIS] = [0.0, 0.12 * b, 0.0];
             plus(&mut p, TORSO, [0.06, -0.14 * b, 0.1]);
-            plus(&mut p, HEAD, [0.25, 0.0, 0.5 * b]);
+            // she turns from the waist to follow the bird, open-chested, bouncing on her toes
+            plus(&mut p, CHEST, [0.14, -0.1 * late, 0.4 * late]);
+            p.turn[FOOT_R][0] -= 0.3 * (0.5 - 0.5 * b);
+            p.turn[FOOT_L][0] -= 0.3 * (0.5 - 0.5 * b);
+            plus(&mut p, HEAD, [0.25, 0.0, 0.35 * b]);
             p.turn[UPPER_L] = [0.3, -1.25 - 0.15 * late, 0.0];
             p.turn[LOWER_L] = [1.0 + 0.15 * later, 0.0, 0.0];
         }
@@ -1717,6 +1749,8 @@ pub fn stance(who: &str, k: usize) -> Pose {
             plus(&mut p, FOOT_R, [-0.35 * on_l, 0.0, 0.0]);
             p.turn[PELVIS] = [0.0, 0.08 * b, 0.0];
             plus(&mut p, TORSO, [0.1, -0.1 * b, -0.2]);
+            // (the ribs tip against the hips: an easy S through him, still no more than a sway)
+            plus(&mut p, CHEST, [0.06, -0.12 * late, -0.1 + 0.08 * beat]);
             plus(&mut p, HEAD, [0.05, 0.08 * beat, 0.25]);
             p.turn[UPPER_R] = [0.9, -0.55, 0.0];
             p.turn[LOWER_R] = [1.5, 0.0, 0.5];
@@ -1726,13 +1760,36 @@ pub fn stance(who: &str, k: usize) -> Pose {
         }
         // sword forward, shield up, bouncing ready
         "fighter" => {
-            p.turn[PELVIS] = [0.0, 0.0, 0.3];
-            plus(&mut p, HEAD, [0.0, 0.0, -0.3]);
-            p.turn[UPPER_L] = [0.45 + 0.1 * swing, 0.1, 0.0];
-            p.turn[LOWER_L] = [0.25, 0.0, 0.0];
-            p.turn[UPPER_R] = [0.5 + 0.15 * swing, 0.5, 0.0];
-            p.turn[LOWER_R] = [0.7, 0.0, 0.0];
-            p.turn[TOOL] = [1.9, 0.0, 0.0];
+            // a duellist on his toes: side on, rocking from the back foot to the front; as he sinks the shield
+            // punches out and the sword draws back over his shoulder, as he rises the point comes forward and
+            // the shield folds to his chest. The shoulders turn against the hips all the while.
+            p.shift = [0.0, 1.1 * b, 0.0];
+            p.turn[PELVIS] = [0.0, 0.0, 0.4];
+            p.turn[FOOT_R][0] -= 0.25;
+            p.turn[FOOT_L][0] -= 0.25;
+            plus(&mut p, TORSO, [-0.08, 0.0, -0.1]);
+            plus(&mut p, CHEST, [-0.1, 0.06 * b, -0.2 + 0.3 * late]);
+            plus(&mut p, HEAD, [0.05, 0.0, -0.3]);
+            p.turn[UPPER_L] = [0.8 + 0.35 * late, -0.3, 0.0];
+            p.turn[LOWER_L] = [0.7 - 0.3 * late, 0.0, -0.4];
+            p.turn[UPPER_R] = [0.3 - 0.6 * late, 0.6, 0.0];
+            p.turn[LOWER_R] = [1.0 + 0.3 * late, 0.0, 0.0];
+            p.turn[TOOL] = [1.9 + 0.35 * later, 0.0, 0.0];
+        }
+        // sass (Heph 2026-12-18: "a hammer-swinging smith with sass and a swing in her hip"): the weight rolls
+        // from hip to hip, the ribs tipping the other way over it, a fist planted on the high hip, the hammer
+        // riding her shoulder and hopping on it a beat behind, chin up
+        "smith2" | "smith" => {
+            p.shift = [1.7 * b, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, 0.22 * b, 0.2];
+            plus(&mut p, TORSO, [-0.04, -0.16 * b, 0.15]);
+            plus(&mut p, CHEST, [0.1, -0.2 * late, 0.1 - 0.22 * late]);
+            plus(&mut p, HEAD, [0.1, 0.12 * later, -0.3]);
+            p.turn[UPPER_L] = [-0.1, -0.85, 0.0];
+            p.turn[LOWER_L] = [0.35, 1.45, 0.0];
+            p.turn[UPPER_R] = [-0.35 + 0.12 * late, 0.45, 0.0];
+            p.turn[LOWER_R] = [2.1 + 0.14 * late, 0.0, 0.0];
+            p.turn[TOOL] = [2.3 + 0.18 * later, 0.0, 0.0];
         }
         _ => p = ready((u * 6.0) as usize),
     }
