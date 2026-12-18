@@ -391,6 +391,23 @@ fn main() {
     // SKELETON=who:a,b,c prints a skeleton (from, to per bone) for those frames and stops. who: monk-kata,
     // red-kata, mage-cast, bless-cast, or a class name for its idle (fighter, thief, white-mage, black-mage,
     // green-mage, smith, monk, sage, red-mage, bard)
+    // PEOPLE=file.png: every class standing idle, as the game shows them, side by side, then exit
+    if let Ok(path) = std::env::var("PEOPLE") {
+        let classes = [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)];
+        let shown: Vec<_> = classes.iter().map(|(name, look)| grow::preview(&people::grounded(&people::person(look, &people::stance(name, 0), &people::MID), 56, 56, 62).0, 4, [70, 120, 60])).collect();
+        let (w, h) = (shown.iter().map(|s| s.1).sum::<usize>(), shown.iter().map(|s| s.2).max().unwrap_or(1));
+        let mut px = vec![0u8; w * h * 4];
+        let mut x0 = 0;
+        for (rgba, sw, sh) in &shown {
+            for y in 0..*sh {
+                let at = (y * w + x0) * 4;
+                px[at..at + sw * 4].copy_from_slice(&rgba[y * sw * 4..(y + 1) * sw * 4]);
+            }
+            x0 += sw;
+        }
+        susuki::render::write_png(Path::new(&path), &px, w as u32, h as u32).expect("write preview");
+        return;
+    }
     if let Ok(v) = std::env::var("SKELETON") {
         let (who, list) = v.split_once(':').unwrap_or(("monk-kata", &v));
         let classes = [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)];

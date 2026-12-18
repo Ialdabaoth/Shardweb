@@ -1904,6 +1904,8 @@ struct RedCast {
     aura: Vec<usize>,
     t: f32,
     spacing: f32,
+    /// Played one move at a time: only this one's magic shows (0 Shield, 1 Smite, 2 Heroism).
+    only: Option<usize>,
 }
 
 impl RedCast {
@@ -1953,7 +1955,7 @@ impl RedCast {
         }
         let roots = (0..people::RED_FRAMES).map(|k| people::red_roots(&people::red_kata(k))).collect();
         let aura = (0..230).map(|_| put("fx-heat")).collect::<Result<Vec<_>, _>>()?;
-        Ok(RedCast { at, obj, floor, bits, shell, rim, gem, flame, roots, aura, t: 0.0, spacing: app::tilted(40.0).1 })
+        Ok(RedCast { at, obj, floor, bits, shell, rim, gem, flame, roots, aura, t: 0.0, spacing: app::tilted(40.0).1, only: None })
     }
     /// Where she stands now (each stomp and the chop carry her forward; she walks back as the loop closes).
     fn pos(&self) -> [f32; 2] {
@@ -1988,7 +1990,7 @@ impl RedCast {
         let g = ((t - (hit - 0.42)) / 0.34).clamp(0.0, 1.0);
         let swell = ease(g) * (1.0 + 0.5 * (1.0 - g) * g);
         let r = 12.0 * creep + (Self::BUBBLE - 12.0) * swell + 5.0 * ease((t - hit - 0.45) / 0.5);
-        let there = creep.min(1.0) * (1.0 - ease((t - hit - 0.45) / 0.5));
+        let there = creep.min(1.0) * (1.0 - ease((t - hit - 0.45) / 0.5)) * self.only.map_or(1.0, |k| (k == 0) as u8 as f32);
         (r, there)
     }
     fn step(&mut self, scene: &mut Scene, dt: f32) {
@@ -2091,7 +2093,7 @@ impl RedCast {
             scene.objects[o].pos = AWAY;
         }
         // SMITE: the blade catches as the shell lets go, burns through the wind-up and the blow, and gutters out
-        let lit = ((t - (hit + 0.4)) / 0.35).clamp(0.0, 1.0) * (1.0 - ((t - chop - 0.5) / 0.4).clamp(0.0, 1.0));
+        let lit = ((t - (hit + 0.4)) / 0.35).clamp(0.0, 1.0) * (1.0 - ((t - chop - 0.5) / 0.4).clamp(0.0, 1.0)) * self.only.map_or(1.0, |k| (k == 1) as u8 as f32);
         let mut fi = 0;
         let tick = (self.t * 14.0) as usize;
         let mut cube = |scene: &mut Scene, fi: &mut usize, p: [f32; 3], paint: usize, scale: f32| {
@@ -2205,7 +2207,7 @@ impl RedCast {
         // HEROISM (light; Heph 2026-12-18: "should turn into an aura/glow around the whole figure"): a skin of
         // gold light close round her from the ground to above her head, streaming upward like flame and
         // drawing to a point over her, her own figure brightened inside it
-        let on = ((t - a0) / 0.35).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.4).clamp(0.0, 1.0));
+        let on = ((t - a0) / 0.35).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.4).clamp(0.0, 1.0)) * self.only.map_or(1.0, |k| (k == 2) as u8 as f32);
         scene.objects[self.floor].pos = AWAY;
         scene.objects[self.obj].flash = 0.22 * on * (0.8 + 0.2 * (self.t * 9.0).sin());
         let mut ai = 0;
@@ -2275,6 +2277,8 @@ struct MonkCast {
     forces: Vec<([f32; 2], f32, f32)>,
     t: f32,
     spacing: f32,
+    /// Played one move at a time: only this one's magic shows (0 Flying Leap, 1 Burning Fist, 2 Death Strike).
+    only: Option<usize>,
 }
 
 impl MonkCast {
@@ -2303,7 +2307,7 @@ impl MonkCast {
         let petals = (0..40).map(|_| put("fx-petal")).collect::<Result<Vec<_>, _>>()?;
         let roots = (0..people::KATA_FRAMES).map(|k| people::monk_roots(&people::monk_kata(k))).collect();
         let points = (0..people::KATA_FRAMES).map(|k| people::monk_points(&people::monk_kata(k))).collect();
-        Ok(MonkCast { at, obj, strands, roots, points, bits, heat, smoke, petals, trail: Default::default(), forces: Vec::new(), t: 0.0, spacing: app::tilted(40.0).1 })
+        Ok(MonkCast { at, obj, strands, roots, points, bits, heat, smoke, petals, trail: Default::default(), forces: Vec::new(), t: 0.0, spacing: app::tilted(40.0).1, only: None })
     }
     /// Seconds of one pass, when in it she is, and which way she is going (1 out, -1 back).
     fn when(&self) -> (f32, f32, f32) {
@@ -2396,7 +2400,7 @@ impl MonkCast {
                 self.forces.push((c, 20.0 + 34.0 * out * size, -1.0 * (1.0 - v)));
             }
         }
-        if airborne {
+        if airborne && self.only.map_or(true, |k| k == 0) {
             // ribbons of wind winding up round her, turning as she turns, and the air under her drawn up after
             let wide = (l * 3.14).sin().max(0.0);
             for rib in 0..4 {
@@ -2437,7 +2441,7 @@ impl MonkCast {
 
         // BURNING FIST (fire): alight from the top of the leap, into the palm strike, guttering after
         let (t_hit, t_out) = (2.3, 3.0);
-        let lit = ((t - 1.75) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - t_out) / 0.3).clamp(0.0, 1.0));
+        let lit = ((t - 1.75) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - t_out) / 0.3).clamp(0.0, 1.0)) * self.only.map_or(1.0, |k| (k == 1) as u8 as f32);
         if lit > 0.0 {
             // the hand wrapped in fire, tongues licking up off it
             for q in 0..14 {
@@ -2483,7 +2487,7 @@ impl MonkCast {
 
         // DEATH STRIKE (death): shadow gathers to her foot through the bend, the kick lets it go
         let (t_draw, t_kick) = (3.0, 4.1);
-        let gather = ((t - t_draw) / 0.9).clamp(0.0, 1.0) * (1.0 - ((t - t_kick - 0.1) / 0.15).clamp(0.0, 1.0));
+        let gather = ((t - t_draw) / 0.9).clamp(0.0, 1.0) * (1.0 - ((t - t_kick - 0.1) / 0.15).clamp(0.0, 1.0)) * self.only.map_or(1.0, |k| (k == 2) as u8 as f32);
         if gather > 0.0 {
             // wisps of shadow drawn in along the ground from all round, winding as they come, up into the foot
             for q in 0..44 {
@@ -3163,13 +3167,25 @@ impl Caster {
             Caster::Monk(_) => people::KATA_FRAMES as f32 / people::KATA_FPS,
         }
     }
-    /// How many different passes there are to pick from: the Black Mage's lightning, fire and cold; the White
-    /// Mage's Bless, Fear, Heal and Cleanse; the Red Mage's and the Monk's one routine.
-    fn passes(&self) -> usize {
+    /// The moves there are to pick from, each as (start, end, where the clock waits afterwards) on the caster's
+    /// clock: the Black Mage's lightning, fire and cold and the White Mage's Bless, Fear, Heal and Cleanse are a
+    /// pass each; the Monk's Flying Leap, Burning Fist and Death Strike and the Red Mage's Shield, Smite and
+    /// Heroism are stretches of their one routine (Heph 2026-12-18: "separate the magic and get buttons for each").
+    fn moves(&self) -> Vec<(f32, f32, f32)> {
+        let span = self.span();
         match self {
-            Caster::Black(_) => 3,
-            Caster::White(_) => 4,
-            Caster::Red(_) | Caster::Monk(_) => 1,
+            Caster::Black(_) => (0..3).map(|k| (k as f32 * span, (k + 1) as f32 * span, k as f32 * span)).collect(),
+            Caster::White(_) => (0..4).map(|k| (k as f32 * span, (k + 1) as f32 * span, k as f32 * span)).collect(),
+            Caster::Red(_) => vec![(0.0, 3.55, 0.0), (2.9, 4.6, 0.0), (4.3, span, 0.0)],
+            Caster::Monk(_) => vec![(0.0, 2.25, 0.0), (2.0, 3.3, 0.0), (3.0, span, 0.0)],
+        }
+    }
+    /// Only move `n`'s magic shows from here on (the routines of the Red Mage and the Monk overlap theirs).
+    fn only(&mut self, n: usize) {
+        match self {
+            Caster::Red(r) => r.only = Some(n),
+            Caster::Monk(m) => m.only = Some(n),
+            _ => {}
         }
     }
     /// The caster now stands at `at`. `cast`: a casting starts here, so the spell's volume comes along (emptied).
@@ -3254,7 +3270,8 @@ struct Meadow {
 impl Meadow {
     /// `--bench` with PLAY=1: a stand-in at the controls, who walks a square and tries each action in turn.
     fn stand_in(&mut self, dt: f32) -> Keys {
-        let (span, passes) = self.mage.as_ref().map_or((4.0, 1), |m| (m.0.span(), m.0.passes()));
+        let moves = self.mage.as_ref().map_or(vec![(0.0, 4.0, 0.0)], |m| m.0.moves());
+        let (span, passes) = (moves.iter().map(|m| m.1 - m.0).fold(0.0, f32::max), moves.len());
         let pl = self.player.as_mut().unwrap();
         pl.clock += dt;
         let cycle = 1.6 + span + 0.8;
@@ -3320,11 +3337,17 @@ impl Meadow {
                     spell.set_t(pl.park);
                     spell.move_to(self.pos, false);
                     let n = [keys.primary, keys.secondary, keys.skills[0], keys.skills[1], keys.skills[2]].iter().position(|&b| b);
-                    if let Some(n) = n.filter(|&n| n < spell.passes()) {
+                    let moves = spell.moves();
+                    if let Some(n) = n.filter(|&n| n < moves.len()) {
+                        let (from, to, park) = moves[n];
+                        spell.only(n);
                         spell.move_to(self.pos, true);
-                        pl.park = n as f32 * spell.span();
-                        spell.set_t(pl.park);
-                        pl.busy = Some(pl.park + spell.span() - 0.03);
+                        spell.set_t(from);
+                        // (part way through a routine she may have travelled: it is set so that she is here now)
+                        let there = spell.at();
+                        spell.move_to([2.0 * self.pos[0] - there[0], 2.0 * self.pos[1] - there[1]], false);
+                        pl.park = park;
+                        pl.busy = Some(to - 0.03);
                         started = true;
                     }
                 }

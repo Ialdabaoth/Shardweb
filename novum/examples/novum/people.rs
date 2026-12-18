@@ -560,6 +560,24 @@ impl Build {
     }
 }
 
+/// How much bigger than life a bold build's hands are (0.25 until Heph 2026-12-18, having seen it played: "hands
+/// can go back to their realistic size").
+const HAND_GROW: f32 = 0.0;
+/// The head's size times the figure as modelled (1.3 until Heph 2026-12-18: "head size can shrink by a third or so
+/// (don't shorten hair)").
+pub const HEAD_GROW: f32 = 0.9;
+/// What hung below the chin when the head was 1.3 times its model still hangs as far: hair keeps its length.
+const HAIR_GROW: f32 = 1.3;
+
+/// Where a point of the head as modelled (`head` its middle) goes on a figure whose head's middle is `new_head`:
+/// the head itself by HEAD_GROW, and whatever hangs below the chin as far down as it ever did.
+pub fn on_head(v: V3, head: V3, new_head: V3) -> V3 {
+    const CHIN: f32 = 4.0;
+    let d = sub(v, head);
+    let z = HEAD_GROW * d[2].max(-CHIN) + HAIR_GROW * (d[2] + CHIN).min(0.0);
+    [new_head[0] + d[0] * HEAD_GROW, new_head[1] + d[1] * HEAD_GROW, new_head[2] + z]
+}
+
 pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
     person(&SMITH, pose, build)
 }
@@ -1046,7 +1064,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     tag!(TOOL);
     // hands (gloved for those who work with them), cuffs
     let gloved = matches!(outfit, O::Smith | O::Plate | O::Shinobi | O::Leathers);
-    p.push(ell(hand, mul([1.65, 1.65, 1.6], 1.0 + 0.25 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
+    p.push(ell(hand, mul([1.65, 1.65, 1.6], 1.0 + HAND_GROW * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_R);
     if look.tool == Tool::Sword {
         // the shield on the left forearm: a round face with a boss and a rim
@@ -1076,7 +1094,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(boxy(add(c, [dx, -0.6, 0.0]), [1.5, 1.4, 10.0], 0.6, Mat::Iron));
         }
     }
-    p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + 0.25 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
+    p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + HAND_GROW * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_L);
     if look.tool == Tool::Hammer {
         p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
@@ -1233,7 +1251,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
     let new_head = build.head();
-    let grow = 1.3;
+    let grow = HEAD_GROW;
     let squash = |v: V3| [v[0] * build.xy, v[1] * build.xy, v[2] * build.z];
     let pose = &Pose { shift: mul(pose.shift, build.shift), ..*pose };
     // A pose that says nothing of the chest has its waist's bend shared up the spine, so every lean, twist and
@@ -1274,7 +1292,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         .zip(bones)
         .map(|(q, bone)| {
             let shape = if bone == HEAD {
-                q.shape.map(&|v| add(new_head, mul(sub(v, head), grow)), [grow; 3])
+                q.shape.map(&|v| on_head(v, head, new_head), [grow; 3])
             } else {
                 q.shape.map(&squash, [build.xy, build.xy, build.z])
             };
@@ -1307,6 +1325,12 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             for x in -5..=4 {
                 face.push((x, z, look.pal.over[if z == -3 { 2 } else { 1 }]));
             }
+        }
+    }
+    // the smaller head is narrower than the face was drawn for: each eye (and what goes with it) moves a px inward
+    if HEAD_GROW < 1.1 {
+        for f in face.iter_mut() {
+            f.0 += if f.0 <= -2 { 1 } else if f.0 >= 1 { -1 } else { 0 };
         }
     }
     let face2 = anime_face2(look.iris, [222, 120, 96]);
@@ -2026,7 +2050,7 @@ pub fn monk_roots(pose: &Pose) -> [V3; 4] {
     for (n, sx) in [-1.0f32, 1.0].iter().enumerate() {
         // (just under the ribbon of each high knot)
         let v = [sx * 6.2, head[1] - 1.5, head[2] + 1.2];
-        out[n] = fig.carry.apply(add(MID.head(), mul(sub(v, head), 1.3)));
+        out[n] = fig.carry.apply(on_head(v, head, MID.head()));
         out[2 + n] = fig.hips.apply([sx * 2.8 * MID.xy, -1.3 * MID.xy, 12.2 * MID.z]);
     }
     for r in &mut out {
@@ -2126,7 +2150,7 @@ pub fn bless_roots(pose: &Pose) -> [V3; 3] {
     let head = [0.0, 0.3, 26.4];
     let mut out = [[0.0; 3]; 3];
     for (n, sx) in [-1.0f32, 1.0].iter().enumerate() {
-        out[n] = fig.carry.apply(add(MID.head(), mul(sub([sx * 5.3, head[1] - 1.4, head[2] - 3.2], head), 1.3)));
+        out[n] = fig.carry.apply(on_head([sx * 5.3, head[1] - 1.4, head[2] - 3.2], head, MID.head()));
     }
     out[2] = add(fig.head, [0.0, 0.0, 6.0]);
     for r in &mut out {
@@ -2253,7 +2277,7 @@ pub fn mage_roots(pose: &Pose) -> [V3; 5] {
     let head = [0.0, 0.3, 26.4];
     let mut out = [[0.0; 3]; 5];
     for (n, dx) in [-2.8f32, 0.0, 2.8].iter().enumerate() {
-        out[n] = fig.carry.apply(add(MID.head(), mul(sub([*dx, head[1] - 3.9, head[2] - 1.0], head), 1.3)));
+        out[n] = fig.carry.apply(on_head([*dx, head[1] - 3.9, head[2] - 1.0], head, MID.head()));
     }
     out[3] = fig.hands[0];
     out[4] = fig.hands[1];
