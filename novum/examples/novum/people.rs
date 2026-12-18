@@ -1683,7 +1683,7 @@ pub fn stance(who: &str, k: usize) -> Pose {
             // sweeping out and up to a rounded fifth over her head, and melts down again; the hips and
             // shoulders roll with it and nothing ever locks
             let up = 0.5 - 0.5 * a.cos();
-            let arm = 0.5 - 0.5 * (a - 0.7).cos();
+            let _arm = 0.5 - 0.5 * (a - 0.7).cos();
             let bend = 0.8 * (1.0 - up);
             let wide = 0.78 - 0.58 * up;
             p.turn[THIGH_R] = [bend, wide, 0.0];
@@ -1692,24 +1692,34 @@ pub fn stance(who: &str, k: usize) -> Pose {
             p.turn[SHIN_L] = [-2.0 * bend, wide * 0.45, 0.0];
             p.turn[FOOT_R] = [bend - 0.95 * up, -wide * 0.55, 0.3 + wide * 0.6];
             p.turn[FOOT_L] = [bend - 0.95 * up, wide * 0.55, -0.3 - wide * 0.6];
-            p.shift = [1.4 * b, 0.0, 0.0];
-            p.turn[PELVIS] = [0.0, 0.14 * b, 0.3 * b];
-            p.turn[TORSO] = [0.1 * up - 0.12, -0.14 * b, -0.2 * late];
-            p.turn[CHEST] = [0.22 * up - 0.06, -0.12 * late, -0.3 * later];
-            p.turn[HEAD] = [0.05 + 0.2 * up, -0.16 * late, 0.35 * later];
-            // The arms are kung fu, the legs are ballet (Heph 2026-12-18: "Monk's arms feel weirdly nonmartial"
-            // of the old port de bras to a rounded fifth). Low, in the horse stance: the left palm out before
-            // her chin on a bent elbow, the right fist chambered at her ribs, elbow back. As she floats up the
-            // hands change in one crisp beat, held at each end: "white crane spreads its wings", the right
-            // rising out past her side to a bent block above her brow while the left palm presses down by
-            // her hip; and as she sinks the high hand cuts back down and the fist is drawn home.
+            // One wave runs up her (Heph 2026-12-18 on v70: "Still needs more spine-to-arm flow cohesion"): the
+            // hand change is not the arms' own doing. It starts in the hips as she pushes up out of the plie,
+            // and each joint above takes it a beat later: waist, chest, shoulder, elbow, hand, like a whip.
+            // `w(lag)` is that one change, 0 = guard, 1 = crane, seen `lag` later.
             let e = |u: f32| u * u * (3.0 - 2.0 * u);
-            let arm = e(e(arm));
-            let out = (arm * std::f32::consts::PI).sin();
-            p.turn[UPPER_L] = [1.15 - 0.8 * arm, -0.15 - 0.45 * arm - 0.2 * out, 0.0];
-            p.turn[LOWER_L] = [0.75 - 0.3 * arm + 0.5 * out, 0.0, -0.2];
-            p.turn[UPPER_R] = [-0.85 + 3.0 * arm, 0.2 + 0.1 * arm + 0.55 * out, 0.0];
-            p.turn[LOWER_R] = [1.95 - 1.0 * arm, 0.0, 0.5 * arm];
+            let w = |lag: f32| e(0.5 - 0.5 * (a - lag).cos());
+            let (hip, waist, chest) = (w(0.15), w(0.4), w(0.65));
+            // (guard: her left side leads, the right fist drawn back with its shoulder; crane: the right side
+            // comes through and lifts, the ribs opening under the rising arm)
+            p.shift = [-1.2 + 2.4 * hip, 0.0, 0.0];
+            let yaw = [-0.28 + 0.5 * hip, -0.18 + 0.36 * waist, -0.32 + 0.6 * chest];
+            p.turn[PELVIS] = [0.0, -0.1 + 0.2 * hip, yaw[0]];
+            p.turn[TORSO] = [0.12 * waist - 0.14, 0.1 - 0.2 * waist, yaw[1]];
+            p.turn[CHEST] = [0.3 * chest - 0.1, 0.12 - 0.3 * chest, yaw[2]];
+            // (her eyes stay on you: the head undoes most of the turn, and tips with the chest)
+            p.turn[HEAD] = [0.05 + 0.2 * w(0.8), 0.0, -0.85 * (yaw[0] + yaw[1] + yaw[2])];
+            // The arms are kung fu, the legs are ballet ("Monk's arms feel weirdly nonmartial" of the old port
+            // de bras). Guard: left palm out before her chin on a bent elbow, right fist chambered at her
+            // ribs. Crane ("white crane spreads its wings"): the right rises past her side to a bent block
+            // above her brow, the left palm presses down by her hip. The shoulder takes the wave from the
+            // chest, the elbow leads the hand through the change and the hand arrives last.
+            let (sh, el) = (e(w(0.95)), e(w(1.3)));
+            let drag = (sh - el).max(0.0);
+            let out = (sh * std::f32::consts::PI).sin();
+            p.turn[UPPER_L] = [1.15 - 0.8 * sh, -0.4 - 0.2 * sh - 0.2 * out, 0.0];
+            p.turn[LOWER_L] = [0.75 - 0.3 * el + 1.2 * drag, 0.0, -0.2];
+            p.turn[UPPER_R] = [-0.85 + 3.0 * sh, 0.2 + 0.1 * sh + 0.55 * out, 0.0];
+            p.turn[LOWER_R] = [1.95 - 1.0 * el + 0.9 * drag, 0.0, 0.5 * el];
         }
         // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
         "thief" => {
@@ -1855,7 +1865,7 @@ pub fn monk_kata(k: usize) -> Pose {
     // the preparation: up onto her toes, feet together, arms opening low to the sides
     let prep = set(&[
         (THIGH_R, [0.0, 0.12, 0.0]), (THIGH_L, [0.0, -0.12, 0.0]), (FOOT_R, [-0.95, 0.0, 0.3]), (FOOT_L, [-0.95, 0.0, -0.3]),
-        (TORSO, [0.18, 0.0, 0.0]), (HEAD, [0.25, 0.0, 0.0]),
+        (TORSO, [0.12, 0.0, 0.0]), (CHEST, [0.32, 0.0, 0.0]), (HEAD, [0.2, 0.0, 0.0]),
         // (the salute every form opens with: both fists drawn back to the ribs, elbows behind her)
         (UPPER_R, [-0.65, 0.3, 0.0]), (LOWER_R, [1.75, 0.0, 0.0]), (UPPER_L, [-0.65, -0.3, 0.0]), (LOWER_L, [1.75, 0.0, 0.0]),
     ]);
@@ -1909,7 +1919,7 @@ pub fn monk_kata(k: usize) -> Pose {
     // forward over the standing leg, one arm reaching on ahead
     let chamber = set(&[
         (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [1.7, 0.2, 0.0]), (SHIN_R, [-2.3, 0.0, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
-        (TORSO, [0.1, 0.0, 0.2]), (HEAD, [0.1, 0.0, 0.0]),
+        (PELVIS, [0.0, 0.0, 0.25]), (TORSO, [-0.12, 0.0, 0.25]), (CHEST, [-0.2, 0.0, 0.3]), (HEAD, [0.3, 0.0, -0.7]),
         // (a boxer's tight guard over the knee: both fists up before her)
         (UPPER_L, [1.1, -0.25, 0.0]), (LOWER_L, [1.5, 0.0, 0.0]), (UPPER_R, [0.75, 0.3, 0.0]), (LOWER_R, [1.75, 0.0, 0.0]),
     ]);
@@ -1921,7 +1931,7 @@ pub fn monk_kata(k: usize) -> Pose {
     ]);
     let arabesque = set(&[
         (THIGH_L, [0.25, 0.05, 0.0]), (SHIN_L, [-0.1, 0.0, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [-1.2, 0.15, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
-        (TORSO, [-0.75, 0.0, 0.0]), (CHEST, [0.45, 0.0, 0.0]), (HEAD, [0.4, 0.0, 0.0]),
+        (TORSO, [-0.75, 0.0, -0.2]), (CHEST, [0.45, 0.0, -0.4]), (HEAD, [0.4, 0.0, 0.5]),
         // (a spear hand thrust on ahead, the other fist chambered at the ribs)
         (UPPER_L, [1.9, -0.2, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]), (UPPER_R, [-0.65, 0.3, 0.0]), (LOWER_R, [1.7, 0.0, 0.0]),
     ]);
@@ -1932,9 +1942,20 @@ pub fn monk_kata(k: usize) -> Pose {
         (31.0, lean(0.0)), (39.0, lean(1.0)), (40.0, chamber), (41.0, high), (44.0, high), (46.0, arabesque), (47.3, arabesque),
     ];
     let keys: Vec<(f32, Pose)> = keys.into_iter().chain([(48.0, rest)]).collect();
-    let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
-    let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
-    let mut p = blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u));
+    let at = |f: f32| {
+        let f = f.rem_euclid(KATA_FRAMES as f32);
+        let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
+        let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
+        blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u))
+    };
+    // The whip (Heph 2026-12-18: "more spine-to-arm flow cohesion"): every move starts in the hips and the
+    // joints above take it in turn, so the spine is already going when the shoulder starts and the hand comes
+    // through last. The legs and the shoulders keep the keys' own time (the leap and the hits hang on them);
+    // the hips, waist and chest run ahead of it, the forearms behind.
+    let mut p = at(f);
+    for (bone, lead) in [(PELVIS, 0.9), (TORSO, 0.65), (CHEST, 0.35), (HEAD, -0.2), (LOWER_R, -0.55), (LOWER_L, -0.55)] {
+        p.turn[bone] = at(f + lead).turn[bone];
+    }
     p.tail = false;
     p
 }
