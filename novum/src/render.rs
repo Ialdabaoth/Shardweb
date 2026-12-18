@@ -204,6 +204,9 @@ pub struct Renderer {
     sprites_bind: wgpu::BindGroup,
     sprite_atlas: wgpu::Texture,
     sprites: wgpu::RenderPipeline,
+    /// Slices of veils, drawn in the effects pass; and the frame's instances put in order for it (solid ones first).
+    veils: wgpu::RenderPipeline,
+    veil_scratch: Vec<Instance>,
     effects: wgpu::RenderPipeline,
     lamps: wgpu::RenderPipeline,
     spread: wgpu::RenderPipeline,
@@ -437,6 +440,34 @@ impl Renderer {
                 cache: None,
             })
         };
+        // Veils (slices.wgsl fs_veil): slices drawn into the effects pictures, blended, reading depth only.
+        let veils = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("veils"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &slices_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Instance>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &attributes })],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &slices_module,
+                entry_point: Some("fs_veil"),
+                compilation_options: Default::default(),
+                targets: &[blended(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), blended(wgpu::BlendState { color: adding, alpha: adding })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let sprites = sprite_pipeline("sprites", "fs_solid", true, &[target(COLOUR), target(INFO)]);
         let effects = sprite_pipeline(
             "effects",
@@ -671,6 +702,8 @@ impl Renderer {
             sprites_bind,
             sprite_atlas,
             sprites,
+            veils,
+            veil_scratch: Vec::new(),
             effects,
             lamps,
             spread,
@@ -956,7 +989,21 @@ impl Renderer {
     pub fn draw(
         &mut self, globals: &Globals, instances: &[Instance], sprites: &[SpriteInstance], effects: &[SpriteInstance], window: Option<(&wgpu::TextureView, bool)>,
     ) {
-        self.fx_drawn = !effects.is_empty();
+        // veils (flash bits all set: ObjectDef::veil) are drawn after everything solid, in the effects pass
+        let veiled = |i: &Instance| (i.misc[3] as u16 >> 9) & 63 == 63;
+        let n_veils = instances.iter().filter(|i| veiled(i)).count();
+        let mut scratch = std::mem::take(&mut self.veil_scratch);
+        scratch.clear();
+        let instances: &[Instance] = if n_veils == 0 {
+            instances
+        } else {
+            scratch.extend(instances.iter().filter(|i| !veiled(i)));
+            scratch.extend(instances.iter().filter(|i| veiled(i)));
+            &scratch
+        };
+        let n_solid = (instances.len() - n_veils) as u32;
+        let fx_any = !effects.is_empty() || n_veils > 0;
+        self.fx_drawn = fx_any;
         // The dither pattern moves with the ground. How far that went is added up move by move, so that a camera that
         // turns does so about the middle of the picture and not about a corner of the world far away.
         let [x, y, c, s] = globals.cam;
@@ -1016,11 +1063,11 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if way.is_some() && !instances.is_empty() {
+            if way.is_some() && n_solid > 0 {
                 pass.set_pipeline(&self.sun);
                 pass.set_bind_group(0, &self.sun_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..4, 0..instances.len() as u32);
+                pass.draw(0..4, 0..n_solid);
             }
         }
         {
@@ -1034,7 +1081,7 @@ impl Renderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &t.depth,
                     // the depth is kept only when an effects pass is coming to test against it
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: if effects.is_empty() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store } }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: if fx_any { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: stamps(&self.timing, 0),
@@ -1046,11 +1093,11 @@ impl Renderer {
                 pass.set_bind_group(0, bind, &[]);
                 pass.draw(0..3, 0..1);
             }
-            if !instances.is_empty() {
+            if n_solid > 0 {
                 pass.set_pipeline(&self.slices);
                 pass.set_bind_group(0, &self.slices_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..4, 0..instances.len() as u32);
+                pass.draw(0..4, 0..n_solid);
             }
             if !sprites.is_empty() {
                 pass.set_pipeline(&self.sprites);
@@ -1059,7 +1106,7 @@ impl Renderer {
                 pass.draw(0..4, 0..sprites.len() as u32);
             }
         }
-        if !effects.is_empty() {
+        if fx_any {
             let clear = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("effects"),
@@ -1076,10 +1123,18 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.effects);
-            pass.set_bind_group(0, &self.sprites_bind, &[]);
-            pass.set_vertex_buffer(0, self.sprite_buffers[1].0.slice(..));
-            pass.draw(0..4, 0..effects.len() as u32);
+            if n_veils > 0 {
+                pass.set_pipeline(&self.veils);
+                pass.set_bind_group(0, &self.slices_bind, &[]);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..4, n_solid..n_solid + n_veils as u32);
+            }
+            if !effects.is_empty() {
+                pass.set_pipeline(&self.effects);
+                pass.set_bind_group(0, &self.sprites_bind, &[]);
+                pass.set_vertex_buffer(0, self.sprite_buffers[1].0.slice(..));
+                pass.draw(0..4, 0..effects.len() as u32);
+            }
         }
         for (slot, view, pipeline, bind) in [
             (1, &t.lamps, if self.fx_drawn { &self.lamps_fx } else { &self.lamps }, &t.lamps_bind),
@@ -1132,6 +1187,7 @@ impl Renderer {
             encoder.copy_buffer_to_buffer(resolve, 0, read, 0, passes as u64 * 16);
         }
         self.queue.submit([encoder.finish()]);
+        self.veil_scratch = scratch;
     }
 
     /// Blocks until the GPU has finished everything submitted so far.

@@ -339,3 +339,43 @@ fn fs(in: Varying) -> Targets {
   out.info = vec4<u32>(u32(in.misc.z), OBJECT | remembered | (lamp * LAMP) | ((flags >> 6u) & 3u) | (flash << 8u), nrm.x, nrm.y);
   return out;
 }
+
+// A veil (ObjectDef::veil: flame, smoke, glass) is not part of the solid picture. It is drawn afterwards into the
+// effects pictures, truly see-through: each of its slices hides this share of what is behind it and adds its own
+// colour, so a thin lick of flame is a faint wash and many cells one behind another build up to a dense core, with
+// no dither pattern at any size of picture. It is tested against the solid picture's depth and writes none.
+const VEIL_ALPHA: f32 = 0.14;
+struct Veil {
+  @location(0) fx: vec4<f32>,      // colour times opacity, and how much of the scene behind it hides
+  @location(1) glow: vec4<f32>,    // the same again if it shines, else nothing
+}
+
+@fragment
+fn fs_veil(in: Varying) -> Veil {
+  let e = in.pos.xy - in.centre.xy;
+  let ey = e.y / g.view.z;
+  let s = vec2<f32>(e.x * in.centre.z + ey * in.centre.w, -e.x * in.centre.w + ey * in.centre.z);
+  let local = vec2<i32>(floor(s)) - in.misc.xy;
+  if (local.x < 0 || local.y < 0 || local.x >= i32(in.rect.z) || local.y >= i32(in.rect.w)) { discard; }
+  let texel = textureLoad(atlas, vec2<i32>(in.rect.xy) + local, 0);
+  let code = u32(texel.a * 255.0 + 0.5);
+  if (code == 0u) { discard; }
+  let flags = u32(in.misc.w);
+  var colour = texel.rgb;
+  var lamp = 0u;
+  if (code != 255u) {
+    lamp = (code - 2u) & 1u;
+    let n = (code - 2u) >> 1u;
+    if (n > 0u) {
+      let i = ((flags & 63u) + n - 1u) * 2u;
+      let phase = fract(in.time / g.blink[i + 1u].x + g.blink[i + 1u].y);
+      if (phase >= g.blink[i].w) { colour = g.blink[i].rgb / 255.0; lamp = 0u; }
+    }
+  }
+  // what does not shine takes the colour of the hour, as the lit picture does
+  if (lamp == 0u && g.grade_mul.w > 0.5) { colour = clamp(colour * g.grade_mul.rgb + g.grade_add.rgb / 255.0, vec3<f32>(0.0), vec3<f32>(1.0)); }
+  var out: Veil;
+  out.fx = vec4<f32>(colour * VEIL_ALPHA, VEIL_ALPHA);
+  out.glow = select(vec4<f32>(0.0), vec4<f32>(colour * VEIL_ALPHA, VEIL_ALPHA), lamp == 1u);
+  return out;
+}
