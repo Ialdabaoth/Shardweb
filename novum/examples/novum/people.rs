@@ -502,14 +502,17 @@ pub struct Build {
     /// A pose's shifts (bounce, sway) times this.
     pub shift: f32,
     pub detail: bool,
+    /// Built for big readable motion (Heph 2026-12-18, after Capcom's fighters): 1 = bigger hands and feet, limbs
+    /// that flare toward them, shoulders and hips set wider so there is air between the limbs and the body.
+    pub bold: f32,
 }
 /// About two and a half heads: the 32 px figure.
-pub const CHIBI: Build = Build { z: BODY_Z, xy: 1.0, shift: 1.0, detail: false };
+pub const CHIBI: Build = Build { z: BODY_Z, xy: 1.0, shift: 1.0, detail: false, bold: 0.0 };
 /// About four and a half heads on the same head (Heph 2026-12-18: twice the height, less chibi, new detail).
-pub const TALL: Build = Build { z: 1.95, xy: 1.32, shift: 2.2, detail: true };
+pub const TALL: Build = Build { z: 1.95, xy: 1.32, shift: 2.2, detail: true, bold: 0.0 };
 
 /// The middle ground (Heph 2026-12-18): about three and a half heads, about 48 px.
-pub const MID: Build = Build { z: 1.32, xy: 1.16, shift: 1.6, detail: true };
+pub const MID: Build = Build { z: 1.32, xy: 1.16, shift: 1.6, detail: true, bold: 1.0 };
 
 impl Build {
     /// Where the head's middle sits.
@@ -889,8 +892,9 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     p.push(tube([0.0, 0.0, 19.8], [0.0, 0.2, 22.4], 1.2, 1.2, Mat::Skin));
     tag!(TORSO);
     let hh = [8.0, 3.2, 3.0];
-    let hand = [5.4, 1.5, 12.0];
-    let lhand = [-5.3, 1.1, 12.2];
+    let (sw, hw) = (0.9 * build.bold, 0.6 * build.bold);
+    let hand = [5.4 + sw, 1.5, 12.0];
+    let lhand = [-5.3 - sw, 1.1, 12.2];
     match look.tool {
         Tool::Hammer => {
             // an iron head lying on the ground at the right, long way across, bands near its ends and a gem in the
@@ -953,7 +957,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     tag!(TOOL);
     // hands (gloved for those who work with them), cuffs
     let gloved = matches!(outfit, O::Smith | O::Plate | O::Shinobi | O::Leathers);
-    p.push(ell(hand, [1.65, 1.65, 1.6], if gloved { Mat::Gloves } else { Mat::Skin }));
+    p.push(ell(hand, mul([1.65, 1.65, 1.6], 1.0 + 0.5 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_R);
     if look.tool == Tool::Sword {
         // the shield on the left forearm: a round face with a boss and a rim
@@ -970,7 +974,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
         p.push(boxy(c, [3.3, 0.6, 6.4], 0.4, Mat::Iron));
     }
-    p.push(ell(lhand, [1.6, 1.6, 1.55], if gloved { Mat::Gloves } else { Mat::Skin }));
+    p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + 0.5 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_L);
     if look.tool == Tool::Hammer {
         p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
@@ -991,8 +995,8 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         if cuff {
             p.push(tube(add(w, [-sx * 0.2, -0.3, 1.2]), add(w, [-sx * 0.3, -0.4, 2.2]), 1.35, 1.3, Mat::Bronze));
         }
-        let elbow = [sx * 4.8, 0.1, 15.6];
-        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, fr.0, fr.1, fore));
+        let elbow = [sx * (4.8 + sw), 0.1, 15.6];
+        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, fr.0 + 0.4 * build.bold, fr.1, fore));
         tag!(lower);
         if sleeve != Mat::Skin {
             p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.5, 1.5, sleeve));
@@ -1000,12 +1004,12 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             // a bangle above the elbow
             p.push(tube(add(elbow, [0.0, 0.0, 1.0]), add(elbow, [0.0, 0.0, 1.6]), 1.3, 1.3, Mat::Bronze));
         }
-        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * 3.9, 0.0, 18.6], 1.2, 1.3, sleeve));
+        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * (3.9 + sw * 0.8), 0.0, 18.6], 1.2, 1.3, sleeve));
         if outfit == O::Plate {
             // a pauldron with a bright rim
-            p.push(tube([sx * 4.0, 0.0, 17.6], [sx * 4.2, 0.0, 18.0], 2.5, 2.5, Mat::Bronze));
+            p.push(tube([sx * (4.0 + sw * 0.8), 0.0, 17.6], [sx * (4.2 + sw * 0.8), 0.0, 18.0], 2.5, 2.5, Mat::Bronze));
         }
-        p.push(ell([sx * 3.6 + if outfit == O::Plate { sx * 0.5 } else { 0.0 }, 0.0, 18.8], [puff, puff, puff * 0.88], if outfit == O::Plate { Mat::Iron } else { sleeve }));
+        p.push(ell([sx * (3.6 + sw * 0.7) + if outfit == O::Plate { sx * 0.5 } else { 0.0 }, 0.0, 18.8], [puff, puff, puff * 0.88], if outfit == O::Plate { Mat::Iron } else { sleeve }));
         tag!(upper);
     }
     if outfit == O::Smith {
@@ -1065,13 +1069,13 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     // skirts to the ankle: a pleated hakama, a robe
     match outfit {
         O::Miko => {
-            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 2.6], 3.0, 5.0, Mat::Trousers));
+            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 2.6], 3.0 + 0.4 * build.bold, 5.0 + 1.3 * build.bold, Mat::Trousers));
             tag!(PELVIS);
         }
         O::Robe => {
             // a sash of trim down the front, a trimmed hem (the engine's trim lines the bottom of `over`)
             p.push(boxy([0.0, 3.3, 9.0], [0.5, 0.9, 6.0], 0.2, Mat::Bronze));
-            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 1.8], 3.0, 4.8, Mat::Apron));
+            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 1.8], 3.0 + 0.4 * build.bold, 4.8 + 1.3 * build.bold, Mat::Apron));
             tag!(PELVIS);
         }
         _ => {}
@@ -1081,7 +1085,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     p.push(Part { shape: Shape::And(Box::new(Shape::Ell([0.0, 0.0, 12.8], [3.25, 2.4, 3.0])), Box::new(Shape::Boxy([0.0, 0.0, 12.8], [9.0, 9.0, 0.7], 0.0))), mat: Mat::Apron });
     tag!(PELVIS);
     // torso: chest, a narrow waist (bare at the midriff for the dancer); then the hips
-    p.push(ell([0.0, 0.0, 17.2], [3.2, 2.2, 2.4], Mat::Shirt));
+    p.push(ell([0.0, 0.0, 17.4], [3.2 + sw * 0.6, 2.2, 2.4], Mat::Shirt));
     p.push(ell([0.0, 0.0, 14.6], [2.5, 1.9, 1.8], if outfit == O::Silk { Mat::Skin } else { Mat::Shirt }));
     tag!(TORSO);
     p.push(ell([0.0, 0.0, 11.9], [3.2, 2.2, 1.7], Mat::Trousers));
@@ -1093,22 +1097,30 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         O::Smith => (1.0, Mat::Trousers, true),
         _ => (1.0, Mat::Trousers, false),
     };
+    // feet (Heph 2026-12-18): big hands on everyone, but big feet only on the boys and the solid girls; the light
+    // girls (monk, white mage, thief) should barely register as having feet at all
+    let (big, flare) = match outfit {
+        O::Shinobi | O::Miko | O::Silk => (1.0 - 0.42 * build.bold, 0.0),
+        O::Leathers => (1.0, 0.0),
+        _ => (1.0 + 0.25 * build.bold, 0.35 * build.bold),
+    };
     for (sx, thigh, shin, foot) in [(-1.0f32, THIGH_L, SHIN_L, FOOT_L), (1.0, THIGH_R, SHIN_R, FOOT_R)] {
-        let hip = [sx * 1.7, 0.0, 11.6];
-        let knee = [sx * 2.2, 0.4, 7.6];
-        let ankle = [sx * 2.4, 0.0, 4.6];
-        p.push(ell([sx * 2.4, 1.0, 1.3], [1.7, 2.6, 1.35], Mat::Boots));
+        let hip = [sx * (1.7 + hw * 0.6), 0.0, 11.6];
+        let knee = [sx * (2.2 + hw), 0.4, 7.6];
+        let fx = sx * (2.4 + hw * 1.2);
+        let ankle = [fx, 0.0, 4.6];
+        p.push(ell([fx, 1.0 * big, 1.3 * big], [1.7 * big, 2.6 * big, 1.35 * big], Mat::Boots));
         tag!(foot);
         if band {
             p.push(tube(ankle, add(ankle, [0.0, 0.0, 0.5]), 1.75, 1.75, Mat::Bronze));
         }
         if outfit == O::Silk {
             // slippers: the trousers gathered at the ankle
-            p.push(tube([sx * 2.4, 0.2, 2.6], add(ankle, [0.0, 0.0, 0.8]), 1.5, 2.3, Mat::Trousers));
+            p.push(tube([fx, 0.2, 2.6], add(ankle, [0.0, 0.0, 0.8]), 1.0, 2.3 + 0.4 * build.bold, Mat::Trousers));
         } else {
-            p.push(tube([sx * 2.4, 0.2, 1.4], ankle, 1.6, 1.65, if outfit == O::Plate { Mat::Iron } else { Mat::Boots }));
+            p.push(tube([fx, 0.2, 1.4], ankle, 1.6 * big.min(1.0) + flare, 1.65 * big.min(1.0) + flare, if outfit == O::Plate { Mat::Iron } else { Mat::Boots }));
         }
-        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8 * baggy, 1.45 * baggy, shin_mat));
+        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8 * baggy, (1.45 * big.min(1.0) + flare) * baggy, shin_mat));
         tag!(shin);
         if outfit == O::Plate {
             p.push(ell(add(knee, [0.0, 0.9, 0.2]), [1.4, 1.0, 1.2], Mat::Bronze));
@@ -1126,16 +1138,16 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     pivots[PELVIS] = squash([0.0, 0.0, 11.9]);
     pivots[TORSO] = squash([0.0, 0.0, 13.0]);
     pivots[HEAD] = squash([0.0, 0.2, 20.0]);
-    pivots[UPPER_R] = squash([3.6, 0.0, 18.8]);
-    pivots[UPPER_L] = squash([-3.6, 0.0, 18.8]);
-    pivots[LOWER_R] = squash([4.8, 0.1, 15.6]);
-    pivots[LOWER_L] = squash([-4.8, 0.1, 15.6]);
-    pivots[THIGH_R] = squash([1.7, 0.0, 11.6]);
-    pivots[THIGH_L] = squash([-1.7, 0.0, 11.6]);
-    pivots[SHIN_R] = squash([2.2, 0.4, 7.6]);
-    pivots[SHIN_L] = squash([-2.2, 0.4, 7.6]);
-    pivots[FOOT_R] = squash([2.4, 0.0, 4.6]);
-    pivots[FOOT_L] = squash([-2.4, 0.0, 4.6]);
+    pivots[UPPER_R] = squash([3.6 + sw * 0.7, 0.0, 18.8]);
+    pivots[UPPER_L] = squash([-3.6 - sw * 0.7, 0.0, 18.8]);
+    pivots[LOWER_R] = squash([4.8 + sw, 0.1, 15.6]);
+    pivots[LOWER_L] = squash([-4.8 - sw, 0.1, 15.6]);
+    pivots[THIGH_R] = squash([1.7 + hw * 0.6, 0.0, 11.6]);
+    pivots[THIGH_L] = squash([-1.7 - hw * 0.6, 0.0, 11.6]);
+    pivots[SHIN_R] = squash([2.2 + hw, 0.4, 7.6]);
+    pivots[SHIN_L] = squash([-2.2 - hw, 0.4, 7.6]);
+    pivots[FOOT_R] = squash([2.4 + hw * 1.2, 0.0, 4.6]);
+    pivots[FOOT_L] = squash([-2.4 - hw * 1.2, 0.0, 4.6]);
     pivots[TOOL] = squash(hand);
     let moves = bone_moves(pose, &pivots);
     let parts = p
@@ -1437,120 +1449,139 @@ pub fn sweep(k: usize) -> Pose {
 /// Monk a ballerina).
 pub fn stance(who: &str, k: usize) -> Pose {
     let a = k as f32 / 8.0 * std::f32::consts::TAU;
-    let (b, late) = (a.sin(), (a - 1.0).sin());
+    let (b, late, later) = (a.sin(), (a - 0.9).sin(), (a - 1.8).sin());
     let mut p = Pose::default();
-    let legs = |p: &mut Pose, wide: f32, bend: f32| {
-        p.turn[THIGH_R] = [bend, wide, 0.0];
-        p.turn[THIGH_L] = [bend, -wide, 0.0];
-        p.turn[SHIN_R] = [-2.0 * bend, -wide * 0.5, 0.0];
-        p.turn[SHIN_L] = [-2.0 * bend, wide * 0.5, 0.0];
-        p.turn[FOOT_R] = [bend, -wide * 0.5, 0.35];
-        p.turn[FOOT_L] = [bend, wide * 0.5, -0.35];
+    // At 48 px a move under about two pixels does not register (Heph 2026-12-18: "every movement needs
+    // exaggeration"; think of Capcom's fighters). So every idle is one big pump: the knees flex and the whole body
+    // sinks and rises on them (`grounded` keeps the feet down), the chest follows a beat late, the arms and head
+    // later still. `amp` is how much of it a character shows; `wide` how far apart the feet are planted.
+    let (wide, base, amp): (f32, f32, f32) = match who {
+        "red-mage" => (0.62, 0.42, 0.45),
+        "sage" => (0.14, 0.06, 0.3),
+        "white-mage" => (0.12, 0.05, 0.35),
+        "black-mage" => (0.3, 0.2, 0.8),
+        "thief" => (0.62, 0.62, 1.1),
+        "green-mage" => (0.5, 0.26, 0.9),
+        "bard" => (0.52, 0.3, 1.2),
+        "monk" => (0.0, 0.0, 1.0),
+        _ => (0.6, 0.4, 1.0),
+    };
+    let pump = 0.5 - 0.5 * b;
+    let bend = base + 0.3 * amp * pump;
+    p.turn[THIGH_R] = [bend, wide, 0.0];
+    p.turn[THIGH_L] = [bend, -wide, 0.0];
+    p.turn[SHIN_R] = [-2.0 * bend, -wide * 0.45, 0.0];
+    p.turn[SHIN_L] = [-2.0 * bend, wide * 0.45, 0.0];
+    p.turn[FOOT_R] = [bend, -wide * 0.55, 0.3 + wide * 0.5];
+    p.turn[FOOT_L] = [bend, wide * 0.55, -0.3 - wide * 0.5];
+    // the chest tips forward as the body sinks, the head staying level a beat behind
+    p.turn[TORSO] = [-0.14 * amp * (0.5 - 0.5 * late), 0.0, 0.0];
+    p.turn[HEAD] = [0.1 * amp * (0.5 - 0.5 * later), 0.0, 0.0];
+    // loose shoulders: elbows well off the ribs, the arms pumping late
+    let swing = amp * (0.5 - 0.5 * later);
+    p.turn[UPPER_R] = [0.1, 0.38 + 0.16 * swing, 0.0];
+    p.turn[UPPER_L] = [0.1, -0.38 - 0.16 * swing, 0.0];
+    p.turn[LOWER_R] = [0.45 + 0.3 * swing, 0.0, 0.0];
+    p.turn[LOWER_L] = [0.45 + 0.3 * swing, 0.0, 0.0];
+    let plus = |p: &mut Pose, bone: usize, t: [f32; 3]| {
+        for j in 0..3 {
+            p.turn[bone][j] += t[j];
+        }
     };
     match who {
-        // planted: square on to us, feet wide and flat, knees soft, the shield set in front like a wall, chin
-        // down, eyes level; she barely breathes, and nothing else moves
+        // planted: feet very wide and flat, knees deep, turned so the shield leads, the board upright like a wall,
+        // chin down; she sinks slowly and heavily and nothing else moves
         "red-mage" => {
-            legs(&mut p, 0.5, 0.3);
-            p.shift = [0.0, 0.0, 0.12 * b];
-            p.turn[TORSO] = [-0.1, 0.0, 0.0];
-            p.turn[HEAD] = [-0.08, 0.0, 0.0];
-            p.turn[PELVIS] = [0.0, 0.0, -0.3];
-            // the shield arm stays low and straight so the board stands upright, pushed out ahead of her
-            p.turn[UPPER_L] = [0.42, 0.3, 0.0];
+            p.turn[PELVIS] = [0.0, 0.0, -0.35];
+            plus(&mut p, HEAD, [-0.12, 0.0, 0.3]);
+            p.turn[UPPER_L] = [0.45, 0.2, 0.0];
             p.turn[LOWER_L] = [-0.2, 0.0, 0.0];
-            p.turn[UPPER_R] = [-0.3, 0.3, 0.0];
-            p.turn[LOWER_R] = [0.45, 0.0, 0.0];
+            p.turn[UPPER_R] = [-0.4, 0.55, 0.0];
+            p.turn[LOWER_R] = [0.7, 0.0, 0.0];
         }
-        // watchful: upright and still, the book open on his forearm, the other hand at his chin; only the head
-        // moves, turning slowly from side to side and tilting as it goes
+        // watchful: upright and still, a hand at his chin; the head sweeps wide from side to side, tilting
         "sage" => {
-            p.shift = [0.0, 0.0, 0.1 * b];
-            p.turn[HEAD] = [0.04 + 0.05 * (2.0 * a).cos(), 0.1 * b, 0.55 * b];
-            p.turn[TORSO] = [0.04, 0.0, 0.12 * late];
+            plus(&mut p, HEAD, [0.04 + 0.08 * (2.0 * a).cos(), 0.14 * b, 0.8 * b]);
+            plus(&mut p, TORSO, [0.04, 0.0, 0.2 * late]);
             p.turn[UPPER_R] = [0.35, -0.3, 0.0];
             p.turn[LOWER_R] = [1.35, 0.0, 0.6];
             p.turn[TOOL] = [-0.4, 0.0, 0.0];
             p.turn[UPPER_L] = [0.6, 0.5, 0.0];
             p.turn[LOWER_L] = [2.2, 0.0, -0.3];
         }
-        // a ballerina: up on one toe, the other foot drawn up to the knee (retire), arms rounded before her,
-        // swaying from the waist
+        // a ballerina: up on one toe, the other foot drawn up to the knee (retire), arms rounded before her and
+        // opening wide as she rises; the big head and the braids hide anything at her sides
         "monk" => {
-            p.turn[THIGH_R] = [0.3, 1.1, 0.0];
-            p.turn[SHIN_R] = [0.0, -1.9, 0.0];
+            let open = 0.5 + 0.5 * late;
+            p.turn[THIGH_R] = [0.3, 1.2, 0.0];
+            p.turn[SHIN_R] = [0.0, -2.0, 0.0];
             p.turn[FOOT_R] = [-0.9, 0.0, 0.0];
-            p.turn[THIGH_L] = [0.0, 0.1, 0.0];
-            p.turn[FOOT_L] = [-0.75, 0.0, -0.5];
-            p.shift = [0.6 * b, 0.0, 0.2 * (2.0 * a).cos()];
-            p.turn[PELVIS] = [0.0, 0.08 * b, 0.0];
-            p.turn[TORSO] = [0.12, -0.14 * b, 0.1 * late];
-            p.turn[HEAD] = [0.1, -0.12 * late, 0.0];
-            // the big head hides anything at shoulder height, and her braids hide anything at her sides, so the arms are rounded in front (first position)
-            p.turn[UPPER_L] = [0.85 + 0.1 * late, -0.4, 0.0];
-            p.turn[LOWER_L] = [0.45, 0.0, -0.5];
-            p.turn[UPPER_R] = [0.85 + 0.1 * late, 0.4, 0.0];
-            p.turn[LOWER_R] = [0.45, 0.0, 0.5];
+            p.turn[THIGH_L] = [0.0, 0.2, 0.0];
+            p.turn[SHIN_L] = [0.0; 3];
+            p.turn[FOOT_L] = [-0.85, 0.0, -0.5];
+            p.shift = [-1.0 + 0.5 * b, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, 0.12 * b, 0.0];
+            p.turn[TORSO] = [0.14, -0.22 * b, 0.2 * late];
+            p.turn[HEAD] = [0.12, -0.2 * late, 0.0];
+            p.turn[UPPER_L] = [0.95, -0.3 - 0.75 * open, 0.0];
+            p.turn[LOWER_L] = [0.5, 0.0, -0.6 + 0.4 * open];
+            p.turn[UPPER_R] = [0.95, 0.3 + 0.75 * open, 0.0];
+            p.turn[LOWER_R] = [0.5, 0.0, 0.6 - 0.4 * open];
         }
         // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
         "thief" => {
-            legs(&mut p, 0.35, 0.6);
-            p.turn[FOOT_R][0] -= 0.3;
-            p.turn[FOOT_L][0] -= 0.3;
-            p.shift = [0.0, 0.5, -0.3 + 0.35 * (2.0 * a).sin()];
-            p.turn[PELVIS] = [0.0, 0.0, 0.35];
-            p.turn[TORSO] = [-0.4, 0.0, 0.3];
-            p.turn[HEAD] = [0.35, 0.0, -0.65 + if k % 8 >= 5 { 0.9 } else { 0.0 }];
-            p.turn[UPPER_R] = [-0.7, 0.3, 0.0];
-            p.turn[LOWER_R] = [1.0, 0.0, 0.0];
+            p.turn[FOOT_R][0] -= 0.35;
+            p.turn[FOOT_L][0] -= 0.35;
+            p.shift = [0.6 * b, -0.6, 0.0];
+            p.turn[PELVIS] = [0.0, 0.0, 0.4];
+            plus(&mut p, TORSO, [-0.25, 0.0, 0.35]);
+            plus(&mut p, HEAD, [0.3, 0.0, -0.75 + if k % 8 >= 5 { 1.1 } else { 0.0 }]);
+            p.turn[UPPER_R] = [-0.75, 0.6, 0.0];
+            p.turn[LOWER_R] = [1.1, 0.0, 0.0];
             p.turn[TOOL] = [2.4, 0.0, 0.0];
-            p.turn[UPPER_L] = [0.9, -0.2, 0.0];
+            p.turn[UPPER_L] = [1.0 + 0.2 * swing, -0.5, 0.0];
             p.turn[LOWER_L] = [0.9, 0.0, 0.0];
         }
-        // gentle: feet together, the crook held upright before her in both hands, head tilted, a slow sway
+        // gentle: feet together, the crook upright before her in both hands, head tilting, a slow wide sway
         "white-mage" => {
-            p.shift = [0.4 * b, 0.0, 0.1 * (2.0 * a).cos()];
-            p.turn[TORSO] = [0.0, -0.05 * b, 0.0];
-            p.turn[HEAD] = [-0.04, 0.16 + 0.05 * late, 0.0];
+            p.shift = [0.8 * b, 0.0, 0.0];
+            plus(&mut p, TORSO, [0.0, -0.09 * b, 0.0]);
+            plus(&mut p, HEAD, [-0.04, 0.2 + 0.1 * late, 0.0]);
             p.turn[UPPER_R] = [0.5, -0.35, 0.0];
             p.turn[LOWER_R] = [0.9, 0.0, 0.4];
             p.turn[TOOL] = [-1.4, 0.0, -0.4];
             p.turn[UPPER_L] = [0.55, 0.5, 0.0];
             p.turn[LOWER_L] = [1.0, 0.0, -0.6];
         }
-        // studious: straight-backed, a finger pushing his glasses up, the wand raised and idly circling
+        // studious: a finger pushing his glasses up, the wand out wide and drawing big circles
         "black-mage" => {
-            p.shift = [0.0, 0.0, 0.1 * b];
-            p.turn[TORSO] = [0.08, 0.0, -0.1];
-            p.turn[HEAD] = [0.06, -0.06, 0.1];
+            plus(&mut p, TORSO, [0.08, 0.0, -0.15]);
+            plus(&mut p, HEAD, [0.06, -0.06, 0.15]);
             p.turn[UPPER_L] = [0.7, 0.45, 0.0];
-            p.turn[LOWER_L] = [2.25 + if k % 8 < 2 { 0.15 } else { 0.0 }, 0.0, -0.35];
-            p.turn[UPPER_R] = [0.5, 0.35, 0.0];
-            p.turn[LOWER_R] = [1.2, 0.0, 0.0];
-            p.turn[TOOL] = [0.2 * a.cos(), 0.2 * b, 0.0];
+            p.turn[LOWER_L] = [2.25 + if k % 8 < 2 { 0.2 } else { 0.0 }, 0.0, -0.35];
+            p.turn[UPPER_R] = [0.6 + 0.25 * a.cos(), 0.7 + 0.25 * b, 0.0];
+            p.turn[LOWER_R] = [1.0, 0.0, 0.0];
+            p.turn[TOOL] = [0.45 * a.cos(), 0.45 * b, 0.0];
         }
-        // easy on one hip, the bow grounded at her side, the other arm out as a perch, face lifted to her eagle
+        // easy and springy, the bow grounded at her side, the other arm out wide as a perch, face lifted to her
+        // eagle and following it round
         "green-mage" => {
-            p.shift = [0.5, 0.0, 0.1 * b];
-            p.turn[PELVIS] = [0.0, 0.14, 0.0];
-            p.turn[TORSO] = [0.06, -0.12, 0.1];
-            p.turn[HEAD] = [0.22 + 0.05 * late, 0.0, 0.3 * b];
-            p.turn[THIGH_L] = [0.2, -0.25, 0.0];
-            p.turn[SHIN_L] = [-0.4, 0.0, 0.0];
-            p.turn[FOOT_L] = [-0.2, 0.0, -0.5];
-            p.turn[UPPER_L] = [0.3, -1.15, 0.0];
-            p.turn[LOWER_L] = [1.1 + 0.05 * late, 0.0, 0.0];
+            p.shift = [0.6 * b, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, 0.12 * b, 0.0];
+            plus(&mut p, TORSO, [0.06, -0.14 * b, 0.1]);
+            plus(&mut p, HEAD, [0.25, 0.0, 0.5 * b]);
+            p.turn[UPPER_L] = [0.3, -1.25 - 0.15 * late, 0.0];
+            p.turn[LOWER_L] = [1.0 + 0.15 * later, 0.0, 0.0];
         }
-        // jaunty: weight on one leg, the other toe crossed over, the flute at his lips, bobbing to his own tune
+        // jaunty: bouncing on wide bent knees to his own tune, one heel tapping, the flute at his lips, head and
+        // shoulders rocking
         "bard" => {
             let beat = (2.0 * a).sin();
-            p.shift = [-0.5, 0.0, 0.3 * beat];
-            p.turn[PELVIS] = [0.0, -0.16, 0.0];
-            p.turn[TORSO] = [0.1, 0.14, -0.2];
-            p.turn[HEAD] = [0.05, 0.14 * beat, 0.25];
-            p.turn[THIGH_R] = [0.25, -0.5, 0.0];
-            p.turn[SHIN_R] = [-0.5, 0.0, 0.0];
-            p.turn[FOOT_R] = [-0.6, 0.0, 0.0];
+            p.turn[FOOT_R][0] -= 0.7 * (0.5 + 0.5 * beat);
+            p.shift = [0.7 * b, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, -0.14 * b, 0.0];
+            plus(&mut p, TORSO, [0.1, 0.2 * b, -0.2]);
+            plus(&mut p, HEAD, [0.05, 0.25 * beat, 0.25]);
             p.turn[UPPER_R] = [0.9, -0.55, 0.0];
             p.turn[LOWER_R] = [1.5, 0.0, 0.5];
             p.turn[TOOL] = [-0.9, 1.3, 0.0];
@@ -1559,10 +1590,11 @@ pub fn stance(who: &str, k: usize) -> Pose {
         }
         // sword forward, shield up, bouncing ready
         "fighter" => {
-            p = ready(k * 6 / 8);
-            p.turn[UPPER_L] = [0.4, 0.25, 0.0];
+            p.turn[PELVIS] = [0.0, 0.0, 0.3];
+            plus(&mut p, HEAD, [0.0, 0.0, -0.3]);
+            p.turn[UPPER_L] = [0.45 + 0.1 * swing, 0.1, 0.0];
             p.turn[LOWER_L] = [0.25, 0.0, 0.0];
-            p.turn[UPPER_R] = [0.5, 0.3, 0.0];
+            p.turn[UPPER_R] = [0.5 + 0.15 * swing, 0.5, 0.0];
             p.turn[LOWER_R] = [0.7, 0.0, 0.0];
             p.turn[TOOL] = [1.9, 0.0, 0.0];
         }

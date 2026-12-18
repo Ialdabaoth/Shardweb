@@ -190,7 +190,7 @@ fn main() {
         let s = |p: &people::Pose| people::grounded(&people::person(&look, p, &people::MID), 56, 56, 62).0;
         person(&format!("cast-{name}"), &(0..8).map(|k| s(&people::stance(name, k))).collect::<Vec<_>>(), 7, &glow, &mut out);
     }
-    person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet(20, 14, 10)).collect::<Vec<_>>(), 8, &[], &mut out);
+    person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet_at(40, 28, 20, 2)).collect::<Vec<_>>(), 8, &[], &mut out);
     out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     person("smith-mid-smash", &(0..10).map(|k| people::grounded(&people::smith_as(&people::smash(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);
     person("smith-mid-sweep", &(0..10).map(|k| people::grounded(&people::smith_as(&people::sweep(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);

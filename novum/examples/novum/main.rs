@@ -427,9 +427,9 @@ impl Play for Turntable {
         let gm = scene.objects[4].pos;
         let a = self.t * 1.1;
         let e = &mut scene.objects[n];
-        e.pos = [gm[0] + 15.0 * a.cos(), gm[1] - 4.0 + 9.0 * a.sin()];
+        e.pos = [gm[0] + 19.0 * a.cos(), gm[1] - 4.0 + 11.0 * a.sin()];
         e.turn = susuki::scene::facing([-a.sin(), a.cos() * 0.6]);
-        e.alt = 38.0 + 3.0 * (self.t * 2.0).sin();
+        e.alt = 46.0 + 3.0 * (self.t * 2.0).sin();
         let bm = scene.objects[3].pos;
         for k in 0..5 {
             let u = (self.t * 0.6 + k as f32 * 0.2).fract();
