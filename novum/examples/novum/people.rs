@@ -379,24 +379,62 @@ impl Figure {
                         part.d(add(p, [0.0, e, 0.0])) - part.d(sub(p, [0.0, e, 0.0])),
                         part.d(add(p, [0.0, 0.0, e])) - part.d(sub(p, [0.0, 0.0, e])),
                     ]);
-                    // trim: trimmed cloth at its edge across the cloth (not through it)
-                    // (only along the hem and the top: a border all round makes a small piece all bronze)
-                    let edge = m.trimmed() && [(0, 1), (0, -1)].iter().any(|&(a, c)| get(x + a, y, z + c) != Some(m));
-                    // three tones a material: shade, base (most of the light) and a small highlight
-                    let full = if edge { &BRONZE } else { m.ramp() };
-                    let three = [full[1], full[2], full[2], full[3]];
-                    let ramp = &three;
-                    // a little darker where something hangs over it (under the hair, under the apron's bib)
-                    let over = (1..=2).any(|k| get(x, y, z + k).is_some_and(|o| o != m && o != Mat::Gem && (o == Mat::Hair || o == Mat::Apron)));
+                    // trim: only the bottom hem of trimmed cloth (bronze is an accent, not a border)
+                    let edge = m.trimmed() && get(x, y, z - 1) != Some(m) && get(x, y, z + 1) == Some(m);
+                    // the whole ramp, dark to light: deep darks anchor the figure, the lights are few
+                    let ramp = if edge { &BRONZE } else { m.ramp() };
+                    // shade from what hangs over it: the fringe on the brow, the chin on the neck, the head on the
+                    // shoulders, the bib on the belly (solid voxels of another part above, and above toward the front)
+                    let me = holder[at(x as usize, y as usize, z as usize)];
+                    let mut above = 0;
+                    for k in 1..=6 {
+                        for dy in [0, 1, 2] {
+                            let (ux, uy, uz) = (x, y + dy * k / 3, z + k);
+                            if get(ux, uy, uz).is_some_and(|o| o != Mat::Gem) && holder[at(ux as usize, uy as usize, uz as usize)] != me && get(ux, uy, uz) != Some(m) {
+                                above += 1;
+                                break;
+                            }
+                        }
+                    }
+                    let under = (above as f32 / 5.0).min(1.0) * if m == Mat::Skin { 0.1 } else { 0.2 };
                     // a fill light from the camera's side, as in the old games' upper-left-front light: the sun can
                     // stand behind a figure that faces us, and a face must still read (skin most of all)
                     let fill = match m { Mat::Skin => 0.3, Mat::Hair => 0.12, _ => 0.1 } * (0.5 + 0.5 * n[1].max(0.0));
-                    // where two materials meet, the edge is a band darker: the parts are told apart by soft inner
-                    // lines, not black outlines
-                    let seam = !edge && !matches!(m, Mat::Bronze | Mat::Gem | Mat::Glass)
-                        && [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|&(a, b, c)| get(x + a, y + b, z + c).is_some_and(|o| o != m && o != Mat::Gem));
-                    let _ = seam;
-                    let t = lit_std(n, LIGHT) + fill - if over { 0.12 } else { 0.0 };
+                    // where two materials meet, a soft inner line (not on skin: a face stays clean)
+                    let seam = !edge && !matches!(m, Mat::Bronze | Mat::Gem | Mat::Glass | Mat::Skin)
+                        && [(1, 0, 0), (-1, 0, 0), (0, 0, -1)].iter().any(|&(a, b, c)| get(x + a, y + b, z + c).is_some_and(|o| o != m && o != Mat::Gem && o != Mat::Bronze));
+                    // the surface itself, painted: strands in hair, folds in cloth, grain in leather, wear on metal
+                    let hash = |a: i32, b: i32, c: i32| -> f32 {
+                        let mut v = (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA6B) ^ (c as u32).wrapping_mul(0xC2B2_AE35);
+                        v ^= v >> 15;
+                        v = v.wrapping_mul(0x2C1B_3C6D);
+                        v ^= v >> 12;
+                        (v & 0xffff) as f32 / 65535.0 - 0.5
+                    };
+                    let (dx, dy, dz) = (p[0] - self.head[0], p[1] - self.head[1], p[2] - self.head[2]);
+                    let tex = match m {
+                        // strands run down from the crown: bands by the angle round the head, and a ring of shine
+                        Mat::Hair => {
+                            let a = dx.atan2(dy);
+                            let strand = ((a * 7.0 + hash((a * 7.0 / 3.14) as i32, 0, 7) * 1.5).sin()) * 0.11;
+                            let ring = if (dz - 2.2 - 0.5 * (a * 3.0).cos()).abs() < 0.7 && dy > -2.0 { 0.2 } else { 0.0 };
+                            strand + ring
+                        }
+                        // soft folds across the cloth, slanting down
+                        Mat::Shirt => ((p[0] * 1.5 + p[2] * 0.9).sin()) * 0.08,
+                        Mat::Trousers => ((p[0] * 2.2).sin()) * 0.07 + hash(x, y, z / 2) * 0.05,
+                        // grain, and worn lighter where it bulges toward us
+                        Mat::Apron => hash(x / 2, y, z / 2) * 0.12 + if (p[2] * 1.4).sin() > 0.86 { -0.1 } else { 0.0 },
+                        Mat::Boots | Mat::Gloves => hash(x, y, z) * 0.08 - 0.1,
+                        Mat::Iron => hash(x, y, z) * 0.1 + if hash(x / 2, y / 2, z / 2) > 0.38 { -0.12 } else { 0.0 },
+                        Mat::Wood => ((p[2] * 2.6).sin()) * 0.08,
+                        Mat::Bronze => hash(x, y, z) * 0.08,
+                        _ => 0.0,
+                    };
+                    // the light alone moves a surface through the three upper tones; the darkest is kept for what is painted
+                    // darker: shade under things, seams, the dark of a strand or a fold
+                    let lit = lit_std(n, LIGHT);
+                    let t = lit + (0.27 * (1.0 - lit)).max(0.0) + fill + tex - under - if seam { 0.1 } else { 0.0 };
                     s.set_lit(z, x, y, ramp, n, t);
                 }
             }
