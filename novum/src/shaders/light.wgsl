@@ -445,6 +445,17 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
     if (m >= 3.0 && !lamp) { out = px(colour + acc); }
   } else if (outline) {
     out = vec3<f32>(6.0, 8.0, 14.0);
+    // sel-out: the outline in a deep shade of the object's own colour beside it, not black (light.z 2)
+    if (g.light.z > 1.5) {
+      var near = vec3<f32>(0.0);
+      var k = 0.0;
+      for (var i = 0; i < 4; i++) {
+        let q = p + array<vec2<i32>, 4>(vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1))[i];
+        if (is_object(q)) { near += textureLoad(colour_tex, q, 0).rgb * 255.0; k += 1.0; }
+      }
+      near = near / max(k, 1.0);
+      out = px(near * vec3<f32>(0.34, 0.32, 0.42) + vec3<f32>(4.0, 4.0, 10.0));
+    }
     if (m >= 3.0) { out = px(out + acc); }
   } else if (m >= 3.0) {
     var a = floor(min(170.0, m * 1.5) + 0.5) / 255.0;                                  // a translucent glow over the ground

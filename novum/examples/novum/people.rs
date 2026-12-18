@@ -96,6 +96,8 @@ pub enum Shape {
     Cut(Box<Shape>, Box<Shape>),
     /// The first shape only where the second also is.
     And(Box<Shape>, Box<Shape>),
+    /// A shape carried by a rigid move (given here as its inverse: world to the shape's own place).
+    Moved(Box<Shape>, Rigid),
 }
 
 impl Shape {
@@ -109,6 +111,7 @@ impl Shape {
             Shape::Boxy(c, h, r) => Shape::Boxy(f(*c), sc(*h), r * rk),
             Shape::Cut(a, b) => Shape::Cut(Box::new(a.map(f, k)), Box::new(b.map(f, k))),
             Shape::And(a, b) => Shape::And(Box::new(a.map(f, k)), Box::new(b.map(f, k))),
+            Shape::Moved(..) => unreachable!("map before moving"),
         }
     }
 
@@ -130,6 +133,7 @@ impl Shape {
             }
             Shape::Cut(a, b) => a.d(p).max(-b.d(p)),
             Shape::And(a, b) => a.d(p).max(b.d(p)),
+            Shape::Moved(a, back) => a.d(back.apply(p)),
         }
     }
 }
@@ -137,6 +141,105 @@ impl Shape {
 pub struct Part {
     pub shape: Shape,
     pub mat: Mat,
+}
+
+// ---------------------------------------------------------------- the rig
+
+/// The bones, each turning about its pivot and carrying its children.
+pub const PELVIS: usize = 0;
+pub const TORSO: usize = 1;
+pub const HEAD: usize = 2;
+pub const UPPER_R: usize = 3;
+pub const LOWER_R: usize = 4;
+pub const UPPER_L: usize = 5;
+pub const LOWER_L: usize = 6;
+pub const THIGH_R: usize = 7;
+pub const SHIN_R: usize = 8;
+pub const FOOT_R: usize = 9;
+pub const THIGH_L: usize = 10;
+pub const SHIN_L: usize = 11;
+pub const FOOT_L: usize = 12;
+pub const TOOL: usize = 13;
+pub const BONES: usize = 14;
+/// Each bone's parent (the pelvis has none), in an order where a parent comes before its children.
+const PARENT: [usize; BONES] = [usize::MAX, PELVIS, TORSO, TORSO, UPPER_R, TORSO, UPPER_L, PELVIS, THIGH_R, SHIN_R, PELVIS, THIGH_L, SHIN_L, LOWER_R];
+
+/// A pose: each bone's turn about its pivot, as (pitch: about x, + swings a hanging limb forward; roll: about y,
+/// + tips toward +x; yaw: about z, + turns toward the right hand), and the whole body's shift. `tool_on`: the
+/// tool rides this bone (the right hand by default; the torso for slung on the back).
+#[derive(Clone, Copy)]
+pub struct Pose {
+    pub turn: [[f32; 3]; BONES],
+    pub shift: V3,
+    pub tool_on: usize,
+}
+
+impl Default for Pose {
+    fn default() -> Pose {
+        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R }
+    }
+}
+
+type M3 = [[f32; 3]; 3];
+
+fn mmul(a: &M3, b: &M3) -> M3 {
+    let mut m = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            m[i][j] = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+        }
+    }
+    m
+}
+fn mv(a: &M3, v: V3) -> V3 {
+    [a[0][0] * v[0] + a[0][1] * v[1] + a[0][2] * v[2], a[1][0] * v[0] + a[1][1] * v[1] + a[1][2] * v[2], a[2][0] * v[0] + a[2][1] * v[1] + a[2][2] * v[2]]
+}
+fn rot(t: [f32; 3]) -> M3 {
+    let (sp, cp) = t[0].sin_cos();
+    let (sr, cr) = t[1].sin_cos();
+    let (sy, cy) = t[2].sin_cos();
+    let rx = [[1.0, 0.0, 0.0], [0.0, cp, -sp], [0.0, sp, cp]];
+    let ry = [[cr, 0.0, sr], [0.0, 1.0, 0.0], [-sr, 0.0, cr]];
+    let rz = [[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]];
+    mmul(&rz, &mmul(&ry, &rx))
+}
+
+/// A rigid move: p -> m p + t.
+#[derive(Clone, Copy)]
+pub struct Rigid {
+    m: M3,
+    t: V3,
+}
+
+impl Rigid {
+    const ID: Rigid = Rigid { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0; 3] };
+    fn apply(&self, p: V3) -> V3 {
+        add(mv(&self.m, p), self.t)
+    }
+    fn then(&self, inner: &Rigid) -> Rigid {
+        Rigid { m: mmul(&self.m, &inner.m), t: add(mv(&self.m, inner.t), self.t) }
+    }
+    fn inverse(&self) -> Rigid {
+        let m = [[self.m[0][0], self.m[1][0], self.m[2][0]], [self.m[0][1], self.m[1][1], self.m[2][1]], [self.m[0][2], self.m[1][2], self.m[2][2]]];
+        let t = mv(&m, self.t);
+        Rigid { m, t: [-t[0], -t[1], -t[2]] }
+    }
+    /// Turning by `r` about `pivot`.
+    fn about(pivot: V3, r: [f32; 3]) -> Rigid {
+        let m = rot(r);
+        Rigid { m, t: sub(pivot, mv(&m, pivot)) }
+    }
+}
+
+/// Where every bone is carried to in `pose`, given the bones' pivots at rest.
+fn bone_moves(pose: &Pose, pivots: &[V3; BONES]) -> [Rigid; BONES] {
+    let mut out = [Rigid::ID; BONES];
+    for b in 0..BONES {
+        let local = Rigid::about(pivots[b], pose.turn[b]);
+        let parent = if b == TOOL { pose.tool_on } else { PARENT[b] };
+        out[b] = if parent == usize::MAX { Rigid { m: Rigid::ID.m, t: pose.shift }.then(&local) } else { out[parent].then(&local) };
+    }
+    out
 }
 
 /// A figure: its parts (the first that holds a voxel colours it) and its face.
@@ -163,12 +266,16 @@ impl Figure {
         let centre = |x: usize, y: usize, z: usize| [x as f32 + 0.5 - w as f32 * 0.5, y as f32 + 0.5 - h as f32 * 0.5, z as f32 + 0.5];
         // who holds each voxel
         let mut mat: Vec<Option<Mat>> = vec![None; w * h * count];
+        let mut holder: Vec<usize> = vec![0; w * h * count];
         let at = |x: usize, y: usize, z: usize| (z * h + y) * w + x;
         for z in 0..count {
             for y in 0..h {
                 for x in 0..w {
                     let p = centre(x, y, z);
-                    mat[at(x, y, z)] = self.parts.iter().find(|q| q.shape.d(p) <= 0.0).map(|q| q.mat);
+                    if let Some(i) = self.parts.iter().position(|q| q.shape.d(p) <= 0.0) {
+                        mat[at(x, y, z)] = Some(self.parts[i].mat);
+                        holder[at(x, y, z)] = i;
+                    }
                 }
             }
         }
@@ -190,16 +297,22 @@ impl Figure {
                         continue;
                     }
                     let p = centre(x as usize, y as usize, z as usize);
-                    let e = 0.5;
+                    // the normal of the part that holds the voxel, alone: each part is shaded as one simple form
+                    // (one lit side, one shaded), not speckled by its neighbours
+                    let part = &self.parts[holder[at(x as usize, y as usize, z as usize)]].shape;
+                    let e = 0.7;
                     let n = unit([
-                        self.field(add(p, [e, 0.0, 0.0])) - self.field(sub(p, [e, 0.0, 0.0])),
-                        self.field(add(p, [0.0, e, 0.0])) - self.field(sub(p, [0.0, e, 0.0])),
-                        self.field(add(p, [0.0, 0.0, e])) - self.field(sub(p, [0.0, 0.0, e])),
+                        part.d(add(p, [e, 0.0, 0.0])) - part.d(sub(p, [e, 0.0, 0.0])),
+                        part.d(add(p, [0.0, e, 0.0])) - part.d(sub(p, [0.0, e, 0.0])),
+                        part.d(add(p, [0.0, 0.0, e])) - part.d(sub(p, [0.0, 0.0, e])),
                     ]);
                     // trim: trimmed cloth at its edge across the cloth (not through it)
                     // (only along the hem and the top: a border all round makes a small piece all bronze)
                     let edge = m.trimmed() && [(0, 1), (0, -1)].iter().any(|&(a, c)| get(x + a, y, z + c) != Some(m));
-                    let ramp = if edge { &BRONZE } else { m.ramp() };
+                    // three tones a material: shade, base (most of the light) and a small highlight
+                    let full = if edge { &BRONZE } else { m.ramp() };
+                    let three = [full[1], full[2], full[2], full[3]];
+                    let ramp = &three;
                     // a little darker where something hangs over it (under the hair, under the apron's bib)
                     let over = (1..=2).any(|k| get(x, y, z + k).is_some_and(|o| o != m && o != Mat::Gem && (o == Mat::Hair || o == Mat::Apron)));
                     // a fill light from the camera's side, as in the old games' upper-left-front light: the sun can
@@ -209,7 +322,8 @@ impl Figure {
                     // lines, not black outlines
                     let seam = !edge && !matches!(m, Mat::Bronze | Mat::Gem | Mat::Glass)
                         && [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].iter().any(|&(a, b, c)| get(x + a, y + b, z + c).is_some_and(|o| o != m && o != Mat::Gem));
-                    let t = lit_std(n, LIGHT) + fill - if over { 0.12 } else { 0.0 } - if seam { 0.14 } else { 0.0 };
+                    let _ = seam;
+                    let t = lit_std(n, LIGHT) + fill - if over { 0.12 } else { 0.0 };
                     s.set_lit(z, x, y, ramp, n, t);
                 }
             }
@@ -253,7 +367,7 @@ fn boxy(c: V3, h: V3, r: f32, mat: Mat) -> Part {
 /// goggles pushed up on the brow, a cream shirt with rolled sleeves under a leather apron edged in bronze, slate
 /// trousers into heavy boots, big gloves, and an oversized hammer resting head down at the right side, a gem glowing
 /// in its face.
-pub fn smith() -> Figure {
+pub fn smith(pose: &Pose) -> Figure {
     let head = [0.0, 0.3, 26.4];
     let hr = [5.2, 4.2, 4.6];
     let mut p = Vec::new();
@@ -301,32 +415,47 @@ pub fn smith() -> Figure {
     for sx in [-1.0f32, 1.0] {
         p.push(ell([sx * 4.4, head[1] + 0.2, head[2] - 0.4], [0.8, 0.9, 1.2], Mat::Skin));
     }
-    let head_parts = p.len();
+    let mut bones = vec![HEAD; p.len()];
+    // tag what was pushed since the last tag as riding `bone`
+    macro_rules! tag {
+        ($b:expr) => {
+            while bones.len() < p.len() {
+                bones.push($b);
+            }
+        };
+    }
     p.push(tube([0.0, 0.0, 19.8], [0.0, 0.2, 22.4], 1.2, 1.2, Mat::Skin));
+    tag!(TORSO);
     // the hammer: an iron head lying on the ground at the right, long way across, bronze bands near its ends and a
     // gem in the face turned out; the haft up into the right hand
     let hh = [8.0, 3.2, 3.0];
+    let hand = [5.4, 1.5, 12.0];
+    let lhand = [-5.3, 1.1, 12.2];
     p.push(ell([hh[0], hh[1] + 2.85, hh[2] + 0.1], [1.0, 0.6, 1.0], Mat::Gem));
     for sx in [-1.0f32, 1.0] {
         p.push(boxy([hh[0] + sx * 2.5, hh[1], hh[2]], [0.5, 2.95, 2.95], 0.5, Mat::Bronze));
     }
     p.push(boxy(hh, [3.9, 2.6, 2.6], 0.8, Mat::Iron));
-    let hand = [5.4, 1.5, 12.0];
-    let lhand = [-5.3, 1.1, 12.2];
+    tag!(TOOL);
     // gloves: big hands (the right one round the haft), bronze cuffs
     p.push(ell(hand, [1.65, 1.65, 1.6], Mat::Gloves));
+    tag!(LOWER_R);
     p.push(ell(lhand, [1.6, 1.6, 1.55], Mat::Gloves));
+    tag!(LOWER_L);
     p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
     p.push(ell(add(hand, [-0.35, -0.25, 2.8]), [0.75, 0.75, 0.6], Mat::Bronze));
-    for (sx, w) in [(1.0f32, hand), (-1.0, lhand)] {
+    tag!(TOOL);
+    for (sx, w, lower, upper) in [(1.0f32, hand, LOWER_R, UPPER_R), (-1.0, lhand, LOWER_L, UPPER_L)] {
         p.push(tube(add(w, [-sx * 0.2, -0.3, 1.2]), add(w, [-sx * 0.3, -0.4, 2.2]), 1.35, 1.3, Mat::Bronze));
         // the arm held a little out from the body: bare forearm, the sleeve rolled above the elbow, a puffed
         // shoulder
         let elbow = [sx * 4.8, 0.1, 15.6];
         p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, 1.0, 1.1, Mat::Skin));
+        tag!(lower);
         p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.5, 1.5, Mat::Shirt));
         p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * 3.9, 0.0, 18.6], 1.2, 1.3, Mat::Shirt));
         p.push(ell([sx * 3.6, 0.0, 18.8], [1.7, 1.7, 1.5], Mat::Shirt));
+        tag!(upper);
     }
     // charms on the belt at the left hip: two short bronze cords with a bead each
     for (k, dx) in [(0, -3.0f32), (1, -2.3)] {
@@ -335,44 +464,119 @@ pub fn smith() -> Figure {
         p.push(ell(end, [0.6, 0.6, 0.7], if k == 0 { Mat::Gem } else { Mat::Bronze }));
         p.push(tube(top, end, 0.3, 0.3, Mat::Bronze));
     }
+    tag!(PELVIS);
     // the apron: a narrow bib on the chest and a short skirt from the belt to above the knee, so the waist and the
     // legs show
     p.push(boxy([0.0, 2.2, 17.0], [1.9, 0.5, 1.5], 0.4, Mat::Apron));
+    tag!(TORSO);
     p.push(boxy([0.0, 2.55, 10.9], [2.6, 0.5, 2.0], 0.4, Mat::Apron));
     // belt with a bronze buckle, round the waist
     p.push(boxy([0.0, 2.45, 12.8], [0.9, 0.4, 0.75], 0.2, Mat::Bronze));
     p.push(Part { shape: Shape::And(Box::new(Shape::Ell([0.0, 0.0, 12.8], [3.25, 2.4, 3.0])), Box::new(Shape::Boxy([0.0, 0.0, 12.8], [9.0, 9.0, 0.7], 0.0))), mat: Mat::Apron });
-    // torso: chest, a narrow waist, hips
+    tag!(PELVIS);
+    // torso: chest, a narrow waist; then the hips
     p.push(ell([0.0, 0.0, 17.2], [3.2, 2.2, 2.4], Mat::Shirt));
     p.push(ell([0.0, 0.0, 14.6], [2.5, 1.9, 1.8], Mat::Shirt));
+    tag!(TORSO);
     p.push(ell([0.0, 0.0, 11.9], [3.2, 2.2, 1.7], Mat::Trousers));
+    tag!(PELVIS);
     // legs: apart, a little baggy at the knee, into the boots
-    for sx in [-1.0f32, 1.0] {
+    for (sx, thigh, shin, foot) in [(-1.0f32, THIGH_L, SHIN_L, FOOT_L), (1.0, THIGH_R, SHIN_R, FOOT_R)] {
         let hip = [sx * 1.7, 0.0, 11.6];
         let knee = [sx * 2.2, 0.4, 7.6];
         let ankle = [sx * 2.4, 0.0, 4.6];
-        // boots: a tall shaft with a bronze band at the top, a broad toe
+        p.push(ell([sx * 2.4, 1.0, 1.3], [1.7, 2.6, 1.35], Mat::Boots));
+        tag!(foot);
+        // boots: a tall shaft with a bronze band at the top
         p.push(tube(ankle, add(ankle, [0.0, 0.0, 0.5]), 1.75, 1.75, Mat::Bronze));
         p.push(tube([sx * 2.4, 0.2, 1.4], ankle, 1.6, 1.65, Mat::Boots));
-        p.push(ell([sx * 2.4, 1.0, 1.3], [1.7, 2.6, 1.35], Mat::Boots));
-        p.push(tube(hip, knee, 1.6, 1.8, Mat::Trousers));
         p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8, 1.45, Mat::Trousers));
+        tag!(shin);
+        p.push(tube(hip, knee, 1.6, 1.8, Mat::Trousers));
+        tag!(thigh);
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
-    let new_head = [0.0, 0.3, 24.0];
-    let grow = 1.14;
-    let p = p
+    let new_head = [0.0, 0.3, 21.6];
+    let grow = 1.3;
+    let squash = |v: V3| [v[0], v[1], v[2] * BODY_Z];
+    let mut pivots = [[0.0f32; 3]; BONES];
+    pivots[PELVIS] = squash([0.0, 0.0, 11.9]);
+    pivots[TORSO] = squash([0.0, 0.0, 13.0]);
+    pivots[HEAD] = squash([0.0, 0.2, 20.0]);
+    pivots[UPPER_R] = squash([3.6, 0.0, 18.8]);
+    pivots[UPPER_L] = squash([-3.6, 0.0, 18.8]);
+    pivots[LOWER_R] = squash([4.8, 0.1, 15.6]);
+    pivots[LOWER_L] = squash([-4.8, 0.1, 15.6]);
+    pivots[THIGH_R] = squash([1.7, 0.0, 11.6]);
+    pivots[THIGH_L] = squash([-1.7, 0.0, 11.6]);
+    pivots[SHIN_R] = squash([2.2, 0.4, 7.6]);
+    pivots[SHIN_L] = squash([-2.2, 0.4, 7.6]);
+    pivots[FOOT_R] = squash([2.4, 0.0, 4.6]);
+    pivots[FOOT_L] = squash([-2.4, 0.0, 4.6]);
+    pivots[TOOL] = squash(hand);
+    let moves = bone_moves(pose, &pivots);
+    let parts = p
         .into_iter()
-        .enumerate()
-        .map(|(i, q)| {
-            let shape = if i < head_parts {
+        .zip(bones)
+        .map(|(q, bone)| {
+            let shape = if bone == HEAD {
                 q.shape.map(&|v| add(new_head, mul(sub(v, head), grow)), [grow; 3])
             } else {
-                q.shape.map(&|v| [v[0], v[1], v[2] * 0.86], [1.0, 1.0, 0.86])
+                q.shape.map(&squash, [1.0, 1.0, BODY_Z])
             };
-            Part { shape, mat: q.mat }
+            Part { shape: Shape::Moved(Box::new(shape), moves[bone].inverse()), mat: q.mat }
         })
         .collect();
     let face = anime_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]]);
-    Figure { parts: p, face, head: new_head }
+    Figure { parts, face, head: moves[HEAD].apply(new_head) }
 }
+
+/// How much the body below the head is shortened (chibi: about two and a half heads in all).
+const BODY_Z: f32 = 0.72;
+
+/// The Smith's moves, as poses: `idle(k)` of 4 (breathing, the hammer resting) and `walk(k)` of 8 (the hammer
+/// slung on her back).
+pub fn idle(k: usize) -> Pose {
+    let a = k as f32 / 4.0 * std::f32::consts::TAU;
+    let mut p = Pose::default();
+    let breath = a.sin();
+    p.shift = [0.0, 0.0, 0.25 * (breath - 1.0)];
+    p.turn[TORSO] = [0.03 * breath, 0.0, 0.0];
+    p.turn[HEAD] = [-0.04 * breath, 0.03 * breath, 0.0];
+    p.turn[UPPER_L] = [0.05 * breath, -0.05, 0.0];
+    // knees give a little as the body sinks
+    for (t, s) in [(THIGH_L, SHIN_L), (THIGH_R, SHIN_R)] {
+        p.turn[t] = [0.06 * (1.0 - breath), 0.0, 0.0];
+        p.turn[s] = [-0.1 * (1.0 - breath), 0.0, 0.0];
+    }
+    p
+}
+
+pub fn walk(k: usize) -> Pose {
+    let a = k as f32 / 8.0 * std::f32::consts::TAU;
+    let (s, c) = a.sin_cos();
+    let mut p = Pose::default();
+    // down as the feet are apart, up as one passes the other
+    p.shift = [0.0, 0.0, 0.7 * c.abs() - 0.7];
+    p.turn[TORSO] = [0.1, 0.0, 0.12 * s];
+    p.turn[HEAD] = [-0.06, 0.0, -0.1 * s];
+    // legs swing opposite; a knee bends while its leg swings through
+    p.turn[THIGH_L] = [0.5 * s, 0.0, 0.0];
+    p.turn[THIGH_R] = [-0.5 * s, 0.0, 0.0];
+    p.turn[SHIN_L] = [-0.9 * c.max(0.0) - 0.1, 0.0, 0.0];
+    p.turn[SHIN_R] = [-0.9 * (-c).max(0.0) - 0.1, 0.0, 0.0];
+    p.turn[FOOT_L] = [0.4 * c.max(0.0), 0.0, 0.0];
+    p.turn[FOOT_R] = [0.4 * (-c).max(0.0), 0.0, 0.0];
+    // arms swing against the legs, elbows bent
+    p.turn[UPPER_L] = [-0.45 * s, -0.08, 0.0];
+    p.turn[UPPER_R] = [0.45 * s, 0.08, 0.0];
+    p.turn[LOWER_L] = [0.5, 0.0, 0.0];
+    p.turn[LOWER_R] = [0.5, 0.0, 0.0];
+    p.tool_on = TORSO;
+    // the hammer slung across her back, head up behind the left shoulder
+    p.turn[TOOL] = SLUNG;
+    p
+}
+
+/// The hammer's turn about the right hand's rest place when slung on the back (tool riding the torso).
+pub const SLUNG: [f32; 3] = [-1.9, -0.6, 0.0];

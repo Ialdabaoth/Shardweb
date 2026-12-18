@@ -262,6 +262,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         }
         "lightlab" => lightlab(assets),
         "people" => people_lineup(assets),
+        "peoplewalk" => people_walk(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -324,6 +325,66 @@ fn people_lineup(assets: &Assets) -> Result<Setup, String> {
     scene.lights.push(Light { pos: [200.0, 70.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
     scene.focus = [125.0, 55.0];
     Ok(Setup { scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// The Smith walking a ring round the swordsman and herself idling, filmed: her facing snaps to eight ways
+/// (WALK_FREE: turns freely), as classic sprites do, which keeps each frame crisp.
+fn people_walk(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(objects.len() - 1)
+    };
+    let centre = [90.0, 64.0];
+    put("swordsman-idle", centre, 0.0)?;
+    put("person-smith-idle", [centre[0] + 60.0, centre[1] - 4.0], 0.0)?;
+    let walker = put("person-smith-walk", [centre[0], centre[1] + 30.0], 0.0)?;
+    for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern", "grown-tuft"].iter().enumerate() {
+        let _ = put(id, [30.0 + k as f32 * 37.0, 108.0 - (k % 2) as f32 * 80.0], k as f32);
+    }
+    let mut scene = Scene::new(objects, [200.0, 130.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
+    scene.lights.push(Light { pos: [170.0, 70.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 1.0 });
+    scene.focus = [110.0, 62.0];
+    Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0 })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+struct RingWalk {
+    walker: usize,
+    centre: [f32; 2],
+    t: f32,
+}
+
+/// px a second: about what her stride covers at ten frames a second.
+const RING_SPEED: f32 = 15.0;
+const RING_R: f32 = 30.0;
+
+impl Play for RingWalk {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        self.t += dt;
+        let a = self.t * RING_SPEED / RING_R;
+        let o = &mut scene.objects[self.walker];
+        o.pos = [self.centre[0] + RING_R * a.sin(), self.centre[1] + RING_R * a.cos()];
+        let dir = [a.cos(), -a.sin()];
+        let turn = susuki::scene::facing(dir);
+        let step = std::f32::consts::FRAC_PI_4;
+        o.turn = if std::env::var("WALK_FREE").is_ok() { turn } else { (turn / step).round() * step };
+    }
+    fn done(&self) -> bool {
+        self.t * RING_SPEED > std::f32::consts::TAU * RING_R
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("walked a ring of {RING_R} px in {:.1} s", self.t);
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        [110.0, 62.0]
+    }
 }
 
 /// Insects (insects.rs) over seed 7's meadow by a lake: a walker strolls through the flowers and along the water,

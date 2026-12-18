@@ -397,6 +397,16 @@ pub fn keep_in(center: [f32; 2], view: [f32; 2], angle: f32, squash: f32, world:
 /// How high, in slices, a wall between the player and the camera is left standing (see `Scene::sight`).
 pub const SIGHT_KNEE: f32 = 8.0;
 
+impl Globals {
+    /// OUTLINE=sel: the outline in a deep shade of the object's own colour (sel-out) instead of near black.
+    pub fn with_outline(mut self, how: Option<&str>) -> Globals {
+        if how == Some("sel") {
+            self.light[2] = 2.0;
+        }
+        self
+    }
+}
+
 pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline: bool) -> Globals {
     let sun = sun_on_screen(scene.day, cam.angle);
     let mut blink = [[0f32; 4]; 128];
@@ -603,7 +613,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
             renderer.set_ui(&ui.quads);
         }
         if let Some(sight) = &scene.sight { renderer.set_sight(sight); }
-        renderer.draw(&globals(assets, &scene, &cam, args.lit, std::env::var("NO_OUTLINE").is_err()), &instances, &solid, &effects, None);
+        renderer.draw(&globals(assets, &scene, &cam, args.lit, std::env::var("NO_OUTLINE").is_err()).with_outline(std::env::var("OUTLINE").ok().as_deref()), &instances, &solid, &effects, None);
         let t_sent = Instant::now();
         renderer.wait();
         let t2 = Instant::now();

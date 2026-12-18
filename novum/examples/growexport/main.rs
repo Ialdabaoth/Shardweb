@@ -80,18 +80,23 @@ fn bug(id: &str, w: usize, h: usize, frames: &[Vec<(usize, usize, [u8; 3])>], pa
     }));
 }
 
-/// A person (people.rs) as one still object lit by its normals: `person-<name>`.
-fn person(name: &str, s: &Sheet, emissive: &[[u8; 3]], out: &mut Vec<Value>) {
+/// A person (people.rs) as one object lit by its normals, `person-<name>`: its frames played at `fps`.
+fn person(name: &str, frames: &[Sheet], fps: u32, emissive: &[[u8; 3]], out: &mut Vec<Value>) {
+    let s = &frames[0];
     let (w, h) = ((s.w * s.count) as u32, s.h as u32);
     let id = format!("person-{name}");
-    let file = format!("sheets/{id}.png");
-    susuki::render::write_png(&Path::new(DIR).join(&file), &s.rgba, w, h).expect("write sheet");
-    susuki::render::write_png(&Path::new(DIR).join(format!("sheets/{id}.n.png")), &s.normals, w, h).expect("write normals");
+    let mut files = Vec::new();
+    for (k, f) in frames.iter().enumerate() {
+        let file = if frames.len() == 1 { format!("sheets/{id}.png") } else { format!("sheets/{id}-f{k}.png") };
+        susuki::render::write_png(&Path::new(DIR).join(&file), &f.rgba, w, h).expect("write sheet");
+        susuki::render::write_png(&Path::new(DIR).join(file.replace(".png", ".n.png")), &f.normals, w, h).expect("write normals");
+        files.push(file);
+    }
     out.push(json!({
         "id": id, "name": format!("Person: {name}"), "w": s.w, "h": s.h, "count": s.count,
         "view": s.w * 4, "pos": [s.w * 2, (s.w as f32 * 2.9) as u32], "shadowSlice": 1, "lightScale": 1,
-        "maxSpacing": 1.5, "loop": 0, "fps": 8, "rate": 120, "bob": null, "parts": [],
-        "paints": [{"name": name, "emissive": emissive, "blink": [], "frames": [file], "parts": []}],
+        "maxSpacing": 1.5, "loop": 0, "fps": fps, "rate": 120, "bob": null, "parts": [],
+        "paints": [{"name": name, "emissive": emissive, "blink": [], "frames": files, "parts": []}],
         "sway": 0.0,
     }));
 }
@@ -161,7 +166,11 @@ fn main() {
         let s = half_height(&plants::plant(kind, 1.0, 7));
         save(&format!("{kind:?}").to_lowercase(), &s, 0.5, None, &mut out);
     }
-    person("smith", &people::smith().sheet(28, 28, 36), &[people::GEM, people::SHINE], &mut out);
+    let glow = [people::GEM, people::SHINE];
+    let sheet = |p: &people::Pose| people::smith(p).sheet(30, 30, 36);
+    person("smith", &[sheet(&people::Pose::default())], 8, &glow, &mut out);
+    person("smith-idle", &(0..4).map(|k| sheet(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
+    person("smith-walk", &(0..8).map(|k| sheet(&people::walk(k))).collect::<Vec<_>>(), 10, &glow, &mut out);
     // a cavern shard's rock, in chunks; and, with BIGCAVE=n (px across), a big one with several halls
     let mut rocks = vec![("cave", cave::Cave::new(42))];
     if let Some(n) = std::env::var("BIGCAVE").ok().and_then(|v| v.parse::<usize>().ok()) {
