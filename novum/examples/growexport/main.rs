@@ -101,6 +101,81 @@ fn person(name: &str, frames: &[Sheet], fps: u32, emissive: &[[u8; 3]], out: &mu
     }));
 }
 
+/// A glowing effect object: voxels (x, y, z, colour) per frame, every colour emissive; one paint per palette swap.
+fn fx(id: &str, w: usize, h: usize, count: usize, frames: &[Vec<(usize, usize, usize, [u8; 3])>], paints: &[(&str, Vec<([u8; 3], [u8; 3])>)], fps: u32, out: &mut Vec<Value>) {
+    let mut ps = Vec::new();
+    for (pi, (name, swap)) in paints.iter().enumerate() {
+        let mut files = Vec::new();
+        let mut lit: Vec<[u8; 3]> = Vec::new();
+        for (fi, vox) in frames.iter().enumerate() {
+            let mut rgba = vec![0u8; w * count * h * 4];
+            for &(x, y, z, c) in vox {
+                if x >= w || y >= h || z >= count {
+                    continue;
+                }
+                let c = swap.iter().find(|s| s.0 == c).map_or(c, |s| s.1);
+                if !lit.contains(&c) {
+                    lit.push(c);
+                }
+                let i = (y * w * count + z * w + x) * 4;
+                rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+            let file = format!("sheets/{id}-{pi}-f{fi}.png");
+            susuki::render::write_png(&Path::new(DIR).join(&file), &rgba, (w * count) as u32, h as u32).expect("write fx");
+            files.push(file);
+        }
+        ps.push(json!({"name": name, "emissive": lit, "blink": [], "frames": files, "parts": []}));
+    }
+    out.push(json!({
+        "id": id, "name": id, "w": w, "h": h, "count": count, "view": w * 4, "pos": [w * 2, w * 3], "shadowSlice": 1000, "lightScale": 1,
+        "maxSpacing": 1.5, "loop": 0, "fps": fps, "rate": 120, "bob": null, "parts": [], "paints": ps, "sway": 0.0,
+    }));
+}
+
+/// Spell effects (Heph 2026-12-18: tai chi gathers, the energy widens into spinning spell circles, the effect
+/// blasts out of them): a circle lying on the ground, a circle standing on edge (its marks turning, 8 frames),
+/// a spark and an ember. Paints: lightning (0), fire (1).
+fn spell_fx(out: &mut Vec<Value>) {
+    const A: [u8; 3] = [120, 230, 255];
+    const B: [u8; 3] = [236, 252, 255];
+    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])])];
+    // rings with marks at angle `turn`: (u, v) in a plane of n x n
+    let ring = |n: usize, turn: f32| -> Vec<(usize, usize, [u8; 3])> {
+        let c = (n as f32 - 1.0) * 0.5;
+        let mut v = Vec::new();
+        for y in 0..n {
+            for x in 0..n {
+                let (dx, dy) = (x as f32 - c, y as f32 - c);
+                let (r, a) = ((dx * dx + dy * dy).sqrt() / c, dy.atan2(dx) - turn);
+                let spoke = (a * 3.0).sin().abs();
+                let star = (a * 1.5).cos().abs();
+                let on = (r > 0.92 && r <= 1.0) || (r > 0.7 && r < 0.76) || (r > 0.76 && r < 0.92 && spoke > 0.93) || (r < 0.7 && r > 0.2 && (r * star - 0.33).abs() < 0.045) || r < 0.08;
+                if on {
+                    v.push((x, y, if r > 0.92 || r < 0.08 { B } else { A }));
+                }
+            }
+        }
+        v
+    };
+    let flat: Vec<_> = ring(49, 0.0).into_iter().map(|(x, y, c)| (x, y, 0, c)).collect();
+    fx("fx-circle", 49, 49, 1, &[flat], &swaps, 1, out);
+    let up: Vec<Vec<_>> = (0..8).map(|k| ring(33, k as f32 * std::f32::consts::TAU / 24.0).into_iter().map(|(x, z, c)| (x, 0, z, c)).collect()).collect();
+    fx("fx-circle-up", 33, 1, 33, &up, &swaps, 16, out);
+    fx("fx-spark", 2, 2, 2, &[(0..8).map(|k| (k & 1, (k >> 1) & 1, k >> 2, if k % 3 == 0 { A } else { B })).collect()], &swaps, 1, out);
+    let mut ember = Vec::new();
+    for z in 0..4usize {
+        for y in 0..4usize {
+            for x in 0..4usize {
+                let d = (x as f32 - 1.5).abs() + (y as f32 - 1.5).abs() + (z as f32 - 1.5).abs();
+                if d < 3.2 {
+                    ember.push((x, y, z, if d < 1.6 { B } else { A }));
+                }
+            }
+        }
+    }
+    fx("fx-ember", 4, 4, 4, &[ember], &swaps, 1, out);
+}
+
 fn bugs(out: &mut Vec<Value>) {
     const AMBER: [u8; 3] = [236, 174, 40];
     const AMBER2: [u8; 3] = [255, 226, 120];
@@ -188,7 +263,7 @@ fn main() {
     // a candidate for every guild (Heph 2026-12-18), on the middle build: idle, and the ready stance
     for (name, look) in [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)] {
         let s = |p: &people::Pose| people::grounded(&people::person(&look, p, &people::MID), 56, 56, 62).0;
-        person(&format!("cast-{name}"), &(0..8).map(|k| s(&people::stance(name, k))).collect::<Vec<_>>(), 7, &glow, &mut out);
+        person(&format!("cast-{name}"), &(0..8).map(|k| s(&people::stance(name, k))).collect::<Vec<_>>(), if name == "bard" { 4 } else { 7 }, &glow, &mut out);
     }
     // the Monk's kata, her braids and sashes left off (the game hangs them as spring chains of links)
     let (kw, kh, kc) = people::KATA_SHEET;
@@ -201,6 +276,17 @@ fn main() {
         person(&format!("monk-sash-{k}"), &[people::link(false, k)], 8, &[], &mut out);
         out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     }
+    // the Black Mage's casting, his long hair left off (hung as spring chains); one set of frames per spell, since
+    // his robe reacts differently
+    let (cw, ch, cc) = people::CAST_SHEET;
+    for (name, fire) in [("mage-cast-bolt", false), ("mage-cast-fire", true)] {
+        person(name, &(0..people::CAST_FRAMES).map(|k| people::grounded(&people::person(&people::BLACK_MAGE, &people::cast_kata(k, fire), &people::MID), cw, ch, cc).0).collect::<Vec<_>>(), people::CAST_FPS as u32, &glow, &mut out);
+    }
+    for k in 0..people::MAGE_LOCK.len() {
+        person(&format!("mage-lock-{k}"), &[people::mage_lock(k)], 8, &[], &mut out);
+        out.last_mut().unwrap()["shadowSlice"] = json!(1000);
+    }
+    spell_fx(&mut out);
     person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet_at(40, 28, 20, 2)).collect::<Vec<_>>(), 8, &[], &mut out);
     out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     person("smith-mid-smash", &(0..10).map(|k| people::grounded(&people::smith_as(&people::smash(k), &people::MID), 60, 60, 64).0).collect::<Vec<_>>(), 12, &glow, &mut out);

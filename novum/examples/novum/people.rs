@@ -221,11 +221,14 @@ pub struct Pose {
     pub tail: bool,
     /// The face painted on.
     pub mood: Mood,
+    /// A robe's hem blown back (1: hard, by a blast leaving the hands) and lifted and flared (1: by gathered power).
+    pub blow: f32,
+    pub lift: f32,
 }
 
 impl Default for Pose {
     fn default() -> Pose {
-        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true, mood: Mood::Open }
+        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true, mood: Mood::Open, blow: 0.0, lift: 0.0 }
     }
 }
 
@@ -605,6 +608,8 @@ pub enum Hat {
     None,
     /// A scholar's square cap with a tassel.
     Scholar,
+    /// A witch's hat: a wide brim, a tall cone bent over at the tip, a bright band.
+    Witch,
     /// An open helm with a crest across it, ear to ear.
     Crest,
 }
@@ -624,6 +629,11 @@ pub struct Look {
 }
 
 pub const GOLD: Ramp = [[120, 72, 28], [196, 140, 40], [240, 196, 72], [255, 240, 160]];
+/// Skins (Heph 2026-12-18: the Smith, Red Mage and Thief a bit darker, "not over the top": the Red Mage ruddier,
+/// the Thief more golden; think South Asian and East Asian).
+pub const TAN: Ramp = [[128, 74, 78], [178, 112, 94], [216, 154, 122], [240, 198, 164]];
+pub const RUDDY: Ramp = [[112, 56, 60], [162, 90, 76], [200, 128, 100], [228, 172, 138]];
+pub const GOLDEN: Ramp = [[132, 86, 70], [186, 130, 90], [226, 176, 122], [246, 214, 164]];
 pub const MOCHA: Ramp = [[74, 44, 48], [120, 76, 64], [160, 108, 84], [196, 146, 112]];
 pub const BLUE_BLACK: Ramp = [[14, 16, 34], [28, 34, 66], [48, 60, 104], [90, 110, 160]];
 pub const STEEL: Ramp = [[52, 60, 84], [104, 118, 146], [170, 184, 204], [236, 244, 252]];
@@ -649,7 +659,7 @@ const AMBER_EYES: [[u8; 3]; 3] = [[110, 60, 20], [200, 130, 40], [250, 200, 110]
 const ROSE_EYES: [[u8; 3]; 3] = [[120, 40, 70], [200, 80, 110], [250, 160, 180]];
 
 pub const SMITH: Look = Look {
-    pal: Pal { skin: SKIN, hair: AUBURN, top: CREAM, over: LEATHER, legs: SLATE, boots: DARK_LEATHER, trim: BRONZE, metal: IRON, wood: WOOD },
+    pal: Pal { skin: TAN, hair: AUBURN, top: CREAM, over: LEATHER, legs: SLATE, boots: DARK_LEATHER, trim: BRONZE, metal: IRON, wood: WOOD },
     iris: GREEN_EYES, hair: Hair::HighTail, outfit: Outfit::Smith, tool: Tool::Hammer, goggles: true, glasses: false, mask: false, hat: Hat::None,
 };
 /// Candidates for the other guilds (Heph 2026-12-18).
@@ -658,7 +668,7 @@ pub const FIGHTER: Look = Look {
     iris: BLUE_EYES, hair: Hair::Short, outfit: Outfit::Plate, tool: Tool::Sword, goggles: false, glasses: false, mask: false, hat: Hat::None,
 };
 pub const THIEF: Look = Look {
-    pal: Pal { skin: SKIN, hair: PURPLE, top: NIGHT, over: PURPLE, legs: NIGHT, boots: NIGHT, trim: IRON, metal: IRON, wood: DARK_LEATHER },
+    pal: Pal { skin: GOLDEN, hair: PURPLE, top: NIGHT, over: PURPLE, legs: NIGHT, boots: NIGHT, trim: IRON, metal: IRON, wood: DARK_LEATHER },
     iris: VIOLET_EYES, hair: Hair::Bob, outfit: Outfit::Shinobi, tool: Tool::Dagger, goggles: false, glasses: false, mask: true, hat: Hat::None,
 };
 pub const WHITE_MAGE: Look = Look {
@@ -667,7 +677,7 @@ pub const WHITE_MAGE: Look = Look {
 };
 pub const BLACK_MAGE: Look = Look {
     pal: Pal { skin: SKIN, hair: PURPLE, top: ROBE_BLACK, over: ROBE_BLACK, legs: ROBE_BLACK, boots: NIGHT, trim: GOLD, metal: GOLD, wood: DARK_LEATHER },
-    iris: VIOLET_EYES, hair: Hair::Straight(13.0), outfit: Outfit::Robe, tool: Tool::Wand, goggles: false, glasses: true, mask: false, hat: Hat::None,
+    iris: VIOLET_EYES, hair: Hair::Straight(13.0), outfit: Outfit::Robe, tool: Tool::Wand, goggles: false, glasses: true, mask: false, hat: Hat::Witch,
 };
 pub const GREEN_MAGE: Look = Look {
     pal: Pal { skin: SKIN, hair: BLONDE, top: FOREST, over: LEATHER, legs: DARK_LEATHER, boots: DARK_LEATHER, trim: BRONZE, metal: IRON, wood: SAFFRON },
@@ -690,7 +700,7 @@ pub const SAGE: Look = Look {
     iris: AMBER_EYES, hair: Hair::Short, outfit: Outfit::Robe, tool: Tool::Book, goggles: false, glasses: false, mask: false, hat: Hat::Scholar,
 };
 pub const RED_MAGE: Look = Look {
-    pal: Pal { skin: SKIN, hair: BROWN, top: CREAM, over: LEATHER, legs: MIKO_RED, boots: RED_PLATE, trim: GOLD, metal: RED_PLATE, wood: WOOD },
+    pal: Pal { skin: RUDDY, hair: BROWN, top: CREAM, over: LEATHER, legs: MIKO_RED, boots: RED_PLATE, trim: GOLD, metal: RED_PLATE, wood: WOOD },
     iris: BROWN_EYES, hair: Hair::Straight(8.0), outfit: Outfit::Plate, tool: Tool::Tower, goggles: false, glasses: false, mask: false, hat: Hat::Crest,
 };
 
@@ -734,6 +744,13 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(tube([3.4, head[1] + 2.6, head[2] + 6.6], [4.4, head[1] + 2.8, head[2] + 3.2], 0.45, 0.6, Mat::Bronze));
             p.push(boxy([0.0, head[1] - 0.2, head[2] + 6.6], [4.6, 4.4, 0.5], 0.2, Mat::Apron));
             p.push(ell([0.0, head[1] - 0.4, head[2] + 4.6], [4.0, 3.6, 2.0], Mat::Apron));
+        }
+        Hat::Witch => {
+            let z = head[2] + 3.6;
+            p.push(tube([0.0, head[1] - 0.6, z + 0.7], [0.0, head[1] - 0.6, z + 1.3], 4.25, 4.15, Mat::Bronze));
+            p.push(tube([0.6, head[1] - 2.4, z + 6.4], [2.2, head[1] - 4.6, z + 9.2], 1.7, 0.5, Mat::Apron));
+            p.push(tube([0.0, head[1] - 0.6, z + 0.4], [0.6, head[1] - 2.4, z + 6.4], 4.3, 1.7, Mat::Apron));
+            p.push(ell([0.0, head[1] - 0.4, z], [8.2, 7.6, 0.7], Mat::Apron));
         }
         Hat::Crest => {
             // a brush crest from ear to ear on an open helm with a bright brow band
@@ -797,6 +814,8 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         Hair::Straight(len) => {
             // a smooth curtain down the back, parted to fall behind the shoulders
             for dx in [-2.4f32, 0.0, 2.4] {
+                // (hung as spring chains instead when the pose drops the baked tail)
+                let len = if pose.tail { len } else { 2.0 };
                 p.push(tube([dx, head[1] - 3.2, head[2] + 1.0], [dx * 1.15, head[1] - 3.9, head[2] - len], 2.3, 1.5, Mat::Hair));
             }
         }
@@ -962,7 +981,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     tag!(TOOL);
     // hands (gloved for those who work with them), cuffs
     let gloved = matches!(outfit, O::Smith | O::Plate | O::Shinobi | O::Leathers);
-    p.push(ell(hand, mul([1.65, 1.65, 1.6], 1.0 + 0.5 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
+    p.push(ell(hand, mul([1.65, 1.65, 1.6], 1.0 + 0.25 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_R);
     if look.tool == Tool::Sword {
         // the shield on the left forearm: a round face with a boss and a rim
@@ -979,7 +998,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
         p.push(boxy(c, [3.3, 0.6, 6.4], 0.4, Mat::Iron));
     }
-    p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + 0.5 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
+    p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + 0.25 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_L);
     if look.tool == Tool::Hammer {
         p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
@@ -1079,8 +1098,8 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
         O::Robe => {
             // a sash of trim down the front, a trimmed hem (the engine's trim lines the bottom of `over`)
-            p.push(boxy([0.0, 3.3, 9.0], [0.5, 0.9, 6.0], 0.2, Mat::Bronze));
-            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 1.8], 3.0 + 0.4 * build.bold, 4.8 + 1.3 * build.bold, Mat::Apron));
+            p.push(boxy([0.0, 3.3 - 1.6 * pose.blow, 9.6], [0.5, 0.9, 5.2], 0.2, Mat::Bronze));
+            p.push(tube([0.0, 0.0, 13.2], [0.0, -4.5 * pose.blow, 1.8 + 2.6 * pose.lift + 1.2 * pose.blow], 3.0 + 0.4 * build.bold, 4.8 + 1.3 * build.bold + 1.6 * pose.lift, Mat::Apron));
             tag!(PELVIS);
         }
         _ => {}
@@ -1287,6 +1306,8 @@ fn blend(a: &Pose, b: &Pose, t: f32) -> Pose {
     for j in 0..3 {
         p.shift[j] = a.shift[j] + (b.shift[j] - a.shift[j]) * t;
     }
+    p.blow = a.blow + (b.blow - a.blow) * t;
+    p.lift = a.lift + (b.lift - a.lift) * t;
     p
 }
 
@@ -1467,7 +1488,7 @@ pub fn stance(who: &str, k: usize) -> Pose {
         "black-mage" => (0.3, 0.2, 0.8),
         "thief" => (0.62, 0.62, 1.1),
         "green-mage" => (0.5, 0.26, 0.9),
-        "bard" => (0.52, 0.3, 1.2),
+        "bard" => (0.42, 0.2, 0.35),
         "monk" => (0.0, 0.0, 1.0),
         _ => (0.6, 0.4, 1.0),
     };
@@ -1584,16 +1605,17 @@ pub fn stance(who: &str, k: usize) -> Pose {
             let beat = (2.0 * a).sin();
             // the weight rocks right over one foot, then the other; the free foot comes right off the ground
             let (on_r, on_l) = (b.max(0.0), (-b).max(0.0));
-            p.shift = [2.2 * b, 0.0, 0.0];
-            plus(&mut p, THIGH_L, [0.55 * on_r, 0.25 * on_r, 0.0]);
-            plus(&mut p, SHIN_L, [-1.1 * on_r, 0.0, 0.0]);
-            plus(&mut p, FOOT_L, [-0.5 * on_r, 0.0, 0.0]);
-            plus(&mut p, THIGH_R, [0.55 * on_l, -0.25 * on_l, 0.0]);
-            plus(&mut p, SHIN_R, [-1.1 * on_l, 0.0, 0.0]);
-            plus(&mut p, FOOT_R, [-0.5 * on_l, 0.0, 0.0]);
-            p.turn[PELVIS] = [0.0, 0.2 * b, 0.0];
-            plus(&mut p, TORSO, [0.1, -0.3 * b, -0.2]);
-            plus(&mut p, HEAD, [0.05, 0.25 * beat, 0.25]);
+            // (Heph: the first try was "good directionally but too much": an easy sway, the heel just lifting)
+            p.shift = [1.2 * b, 0.0, 0.0];
+            plus(&mut p, THIGH_L, [0.22 * on_r, 0.0, 0.0]);
+            plus(&mut p, SHIN_L, [-0.44 * on_r, 0.0, 0.0]);
+            plus(&mut p, FOOT_L, [-0.35 * on_r, 0.0, 0.0]);
+            plus(&mut p, THIGH_R, [0.22 * on_l, 0.0, 0.0]);
+            plus(&mut p, SHIN_R, [-0.44 * on_l, 0.0, 0.0]);
+            plus(&mut p, FOOT_R, [-0.35 * on_l, 0.0, 0.0]);
+            p.turn[PELVIS] = [0.0, 0.08 * b, 0.0];
+            plus(&mut p, TORSO, [0.1, -0.1 * b, -0.2]);
+            plus(&mut p, HEAD, [0.05, 0.08 * beat, 0.25]);
             p.turn[UPPER_R] = [0.9, -0.55, 0.0];
             p.turn[LOWER_R] = [1.5, 0.0, 0.5];
             p.turn[TOOL] = [-0.9, 1.3, 0.0];
@@ -1718,6 +1740,132 @@ pub fn link(braid: bool, k: usize) -> Sheet {
     let (r, mat) = if braid { (BRAID[k], if k == BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair }) } else { (SASH[k], Mat::Shirt) };
     let w = (2.0 * r).ceil() as usize + 2;
     let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, pal: MONK.pal };
+    fig.sheet(w, w, w + 1)
+}
+
+/// The Black Mage's casting (Heph 2026-12-18: "sweeping conjuring moves that look like tai chi, followed by
+/// absurdly over-the-top sfx"; tai chi gathers the energy, it weaves and widens into spinning spell circles, the
+/// effect blasts out of the circles; his hair and robes react to what he casts). Frame `k` of CAST_FRAMES at
+/// CAST_FPS: he sinks into a wide stance and floats his arms up; "cloud hands", both arms wheeling in big opposed
+/// circles as his weight rolls from foot to foot; gathers a ball low at his belly, sinking deep; sweeps it up and
+/// round overhead; lunges and thrusts wand and palm out, holding against the recoil; and settles. `fire`: a cone
+/// blown from his hands (the robe streams back); otherwise lightning (the robe lifts and flares with the charge).
+pub const CAST_FRAMES: usize = 56;
+pub const CAST_FPS: f32 = 10.0;
+/// When (s) the ground circle wakes, the standing circles open, the blast starts and ends.
+pub const CAST_TIMES: [f32; 4] = [0.9, 2.9, 3.5, 4.8];
+pub const CAST_SHEET: (usize, usize, usize) = (60, 60, 66);
+pub fn cast_kata(k: usize, fire: bool) -> Pose {
+    let f = (k % CAST_FRAMES) as f32;
+    let horse = |wide: f32, bend: f32| {
+        let mut p = Pose { tail: false, ..Pose::default() };
+        p.turn[THIGH_R] = [bend, wide, 0.0];
+        p.turn[THIGH_L] = [bend, -wide, 0.0];
+        p.turn[SHIN_R] = [-2.0 * bend, -wide * 0.45, 0.0];
+        p.turn[SHIN_L] = [-2.0 * bend, wide * 0.45, 0.0];
+        p.turn[FOOT_R] = [bend, -wide * 0.55, 0.5];
+        p.turn[FOOT_L] = [bend, wide * 0.55, -0.5];
+        p
+    };
+    let mut rest = stance("black-mage", 0);
+    rest.tail = false;
+    let mut up = horse(0.45, 0.35);
+    up.turn[UPPER_R] = [1.4, 0.3, 0.0];
+    up.turn[UPPER_L] = [1.4, -0.3, 0.0];
+    up.turn[LOWER_R] = [0.2, 0.0, 0.0];
+    up.turn[LOWER_L] = [0.2, 0.0, 0.0];
+    up.turn[TOOL] = [0.6, 0.0, 0.0];
+    // cloud hands at angle `a`: the arms wheel half a turn apart, the waist turns after them, the weight rolls
+    let cloud = |a: f32| {
+        let mut p = horse(0.5, 0.45 + 0.1 * (2.0 * a).cos());
+        let (sn, cs) = a.sin_cos();
+        p.shift = [2.4 * sn, 0.0, 0.0];
+        p.turn[PELVIS] = [0.0, 0.0, 0.25 * sn];
+        p.turn[TORSO] = [-0.1, 0.0, 0.55 * sn];
+        p.turn[HEAD] = [0.05, 0.0, 0.3 * sn];
+        p.turn[UPPER_R] = [1.15 + 0.75 * cs, 0.55 + 0.6 * sn, 0.0];
+        p.turn[LOWER_R] = [0.55 - 0.3 * cs, 0.0, 0.3];
+        p.turn[UPPER_L] = [1.15 - 0.75 * cs, -0.55 + 0.6 * sn, 0.0];
+        p.turn[LOWER_L] = [0.55 + 0.3 * cs, 0.0, -0.3];
+        p.turn[TOOL] = [0.8, 0.0, 0.0];
+        p.lift = 0.25;
+        p
+    };
+    let mut ball = horse(0.6, 0.7);
+    ball.shift = [0.0, -0.6, 0.0];
+    ball.turn[TORSO] = [-0.3, 0.0, 0.0];
+    ball.turn[HEAD] = [0.25, 0.0, 0.0];
+    ball.turn[UPPER_R] = [0.5, -0.25, 0.0];
+    ball.turn[LOWER_R] = [1.0, 0.0, 0.5];
+    ball.turn[UPPER_L] = [0.75, 0.25, 0.0];
+    ball.turn[LOWER_L] = [0.6, 0.0, -0.5];
+    ball.turn[TOOL] = [0.4, 0.0, 0.0];
+    ball.lift = 0.7;
+    let mut high = horse(0.5, 0.2);
+    high.turn[TORSO] = [0.25, 0.0, 0.0];
+    high.turn[HEAD] = [0.3, 0.0, 0.0];
+    high.turn[UPPER_R] = [2.5, 0.75, 0.0];
+    high.turn[UPPER_L] = [2.5, -0.75, 0.0];
+    high.turn[LOWER_R] = [0.2, 0.0, 0.0];
+    high.turn[LOWER_L] = [0.2, 0.0, 0.0];
+    high.lift = 1.0;
+    // the release: a long lunge, wand and palm thrust out level; `recoil` rocks him back on it
+    let push = |recoil: f32| {
+        let mut p = horse(0.3, 0.3);
+        p.turn[THIGH_R] = [1.0, 0.35, 0.0];
+        p.turn[SHIN_R] = [-1.15, 0.0, 0.0];
+        p.turn[FOOT_R] = [0.15, 0.0, 0.2];
+        p.turn[THIGH_L] = [-0.75, -0.3, 0.0];
+        p.turn[SHIN_L] = [-0.25, 0.0, 0.0];
+        p.turn[FOOT_L] = [0.7, 0.0, -0.6];
+        p.shift = [0.0, 2.6 - 1.6 * recoil, 0.0];
+        p.turn[TORSO] = [-0.4 + 0.3 * recoil, 0.0, 0.0];
+        p.turn[HEAD] = [0.3 - 0.2 * recoil, 0.0, 0.0];
+        p.turn[UPPER_R] = [1.6, 0.15, 0.0];
+        p.turn[LOWER_R] = [0.0; 3];
+        p.turn[UPPER_L] = [1.5, -0.25, 0.0];
+        p.turn[LOWER_L] = [0.1, 0.0, 0.0];
+        p.turn[TOOL] = [1.3, 0.0, 0.0];
+        if fire {
+            p.blow = 1.0;
+        } else {
+            p.lift = 1.0;
+        }
+        p
+    };
+    let tau = std::f32::consts::TAU;
+    let keys: Vec<(f32, Pose)> = vec![
+        (0.0, rest), (4.0, up), (7.0, cloud(0.0)), (9.0, cloud(tau * 0.125)), (11.0, cloud(tau * 0.25)), (13.0, cloud(tau * 0.375)),
+        (15.0, cloud(tau * 0.5)), (17.0, cloud(tau * 0.625)), (19.0, cloud(tau * 0.75)), (21.0, cloud(tau * 0.875)), (23.0, cloud(tau)),
+        (26.0, ball), (29.0, ball), (32.0, high), (33.5, high), (35.0, push(0.0)), (37.0, push(1.0)), (47.0, push(0.6)), (56.0, rest),
+    ];
+    let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
+    let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
+    let mut p = blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u));
+    p.tail = false;
+    p
+}
+
+/// Where his three long locks hang from in `pose` (as `monk_roots`), and where his wand hand is.
+pub fn mage_roots(pose: &Pose) -> [V3; 4] {
+    let fig = person(&BLACK_MAGE, pose, &MID);
+    let drop = grounded(&fig, CAST_SHEET.0, CAST_SHEET.1, CAST_SHEET.2).1;
+    let head = [0.0, 0.3, 26.4];
+    let mut out = [[0.0; 3]; 4];
+    for (n, dx) in [-2.8f32, 0.0, 2.8].iter().enumerate() {
+        out[n] = fig.carry.apply(add(MID.head(), mul(sub([*dx, head[1] - 3.9, head[2] - 1.0], head), 1.3)));
+    }
+    out[3] = fig.head;
+    for r in &mut out {
+        r[2] -= drop;
+    }
+    out
+}
+pub const MAGE_LOCK: [f32; 7] = [2.6, 2.5, 2.4, 2.2, 2.0, 1.7, 1.3];
+pub fn mage_lock(k: usize) -> Sheet {
+    let r = MAGE_LOCK[k];
+    let w = (2.0 * r).ceil() as usize + 2;
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, pal: BLACK_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
