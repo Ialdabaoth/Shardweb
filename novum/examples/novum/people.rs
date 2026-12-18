@@ -995,7 +995,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     if look.tool == Tool::Tower {
         // the tower shield on the left arm: a tall curved board, a boss and bands of trim
         // (Heph 2026-12-18: "make her shield huge, like, tower shield size": from her ankles to her chin)
-        let c = add(lhand, [-1.2, 3.0, 0.0]);
+        let c = add(lhand, [-4.6, 2.6, 0.0]);
         // a slab, not a sheet (Heph: "too flat"): thick board, heavier rim standing proud of it, a fat boss,
         // and the two edges swept back so it reads as curved round her
         p.push(ell(add(c, [0.0, 1.7, 1.0]), [1.9, 1.1, 1.9], Mat::Bronze));

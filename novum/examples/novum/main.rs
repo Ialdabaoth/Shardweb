@@ -512,6 +512,12 @@ impl Strand {
             }
             self.was = self.now.clone();
         }
+        // Fluid, not jiggly (Heph 2026-12-18: "her hair still jiggles a little too much ... it needs to feel more
+        // fluid"): the strand is led by where its root has been lately, not by every bob of the head; neighbouring
+        // links share their speed (a thick braid is viscous), and the line of the strand is kept smooth.
+        let lag = 1.0 - (-dt * 11.0).exp();
+        let lead = self.now[0];
+        let root = [lead[0] + (root[0] - lead[0]) * lag.max(0.6), lead[1] + (root[1] - lead[1]) * lag.max(0.6), lead[2] + (root[2] - lead[2]) * lag];
         self.now[0] = root;
         self.was[0] = root;
         // Heph 2026-12-18: "more inertia, looser chain joints. It stays too straight in low motion and spins like
@@ -526,7 +532,7 @@ impl Strand {
             self.was[k] = p;
             let along = k as f32 / n;
             // (no made-up ripple: Heph saw the tips circling for ever in her idle; real hair comes to rest)
-            let keep = 0.985 - 0.15 * along * along;
+            let keep = 0.978 - 0.15 * along * along;
             let v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
             // drag by the square of the speed, more toward the tip
             let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -538,7 +544,24 @@ impl Strand {
                 p[2] + v[2] * keep * drag + (g[2] - 330.0) * dt * dt,
             ];
         }
+        // viscosity: each link's step is blended toward its neighbours' steps
+        let steps: Vec<[f32; 3]> = (0..self.now.len()).map(|k| [self.now[k][0] - self.was[k][0], self.now[k][1] - self.was[k][1], self.now[k][2] - self.was[k][2]]).collect();
+        for k in 1..self.now.len() {
+            let next = if k + 1 < steps.len() { steps[k + 1] } else { steps[k] };
+            let prev = if k > 1 { steps[k - 1] } else { steps[k] };
+            for j in 0..3 {
+                let mean = (prev[j] + next[j]) * 0.5;
+                self.now[k][j] += (mean - steps[k][j]) * 0.3;
+            }
+        }
         for _ in 0..3 {
+            // the strand's line kept smooth: a link out of line with its neighbours is eased back between them
+            for k in 1..self.now.len() - 1 {
+                for j in 0..3 {
+                    let mid = (self.now[k - 1][j] + self.now[k + 1][j]) * 0.5;
+                    self.now[k][j] += (mid - self.now[k][j]) * 0.12;
+                }
+            }
             for k in 1..self.now.len() {
                 let (a, b) = (self.now[k - 1], self.now[k]);
                 let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -1844,6 +1867,20 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     Ok(setup)
 }
 
+/// The wind at a place, as slices.wgsl bends the grass by it (the same gusts rolling downwind), 0..strength along
+/// its direction: what hair and cloth feel too (Heph 2026-12-18: "we have wind, which hair and clothes should
+/// respect").
+fn wind_at(scene: &Scene, at: [f32; 2]) -> [f32; 2] {
+    let w = scene.wind;
+    let len = (w.dir[0] * w.dir[0] + w.dir[1] * w.dir[1]).sqrt().max(1e-6);
+    let dir = [w.dir[0] / len, w.dir[1] / len];
+    let (along, across) = (at[0] * dir[0] + at[1] * dir[1], -at[0] * dir[1] + at[1] * dir[0]);
+    let u = (along - scene.time * w.gust_speed) / w.gust_len.max(1.0);
+    let v = across / w.gust_len.max(1.0);
+    let gust = 0.5 + 0.3 * (6.2832 * (u + 0.12 * (3.7 * v).sin())).sin() + 0.2 * (6.2832 * (2.3 * u + 0.6 * v) + 1.7).sin();
+    [dir[0] * w.strength * gust, dir[1] * w.strength * gust]
+}
+
 struct Meadow {
     land: &'static land::Land,
     bugs: insects::Insects,
@@ -1915,6 +1952,10 @@ impl Play for Meadow {
             let (a, b) = (roots[k][s], roots[next][s]);
             let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
             let root = [self.pos[0] + r[0] * cs - r[1] * sn, self.pos[1] + r[0] * sn + r[1] * cs, r[2] + alt];
+            // the wind that bends the grass lifts her braids, and her sashes (lighter) more
+            let w = wind_at(scene, self.pos);
+            let k = if s < 2 { 900.0 } else { 1500.0 };
+            strand.force = [w[0] * k, w[1] * k, (w[0] * w[0] + w[1] * w[1]).sqrt() * k * 0.25];
             strand.step(scene, root, self.pos, self.turn, self.spacing, dt);
         }
         // the grass and flowers part round her feet
