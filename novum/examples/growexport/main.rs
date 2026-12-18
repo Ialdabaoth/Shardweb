@@ -185,6 +185,13 @@ fn main() {
     person("smith-ready", &(0..6).map(|k| people::grounded(&people::smith(&people::ready(k)), 30, 30, 36).0).collect::<Vec<_>>(), 9, &glow, &mut out);
     person("smith-tall-ready", &(0..6).map(|k| people::grounded(&people::smith_as(&people::ready(k), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 9, &glow, &mut out);
     person("smith-mid-swing", &(0..10).map(|k| people::grounded(&people::smith_as(&people::swing(k), &people::MID), 52, 52, 60).0).collect::<Vec<_>>(), 12, &glow, &mut out);
+    // a candidate for every guild (Heph 2026-12-18), on the middle build: idle, and the ready stance
+    for (name, look) in [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)] {
+        let s = |p: &people::Pose| people::grounded(&people::person(&look, p, &people::MID), 48, 48, 58).0;
+        person(&format!("cast-{name}"), &(0..4).map(|k| s(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
+    }
+    person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet(20, 14, 10)).collect::<Vec<_>>(), 8, &[], &mut out);
+    out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     // bearings (Heph 2026-12-18: heart): the same walk carried with sass, or timidly
     person("smith-sassy", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::SASSY)), 30, 30, 36).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("smith-timid", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::TIMID)), 30, 30, 36).0).collect::<Vec<_>>(), 14, &glow, &mut out);

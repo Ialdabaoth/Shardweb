@@ -266,6 +266,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "bearings" => bearings(assets),
         "sizes" => size_ladder(assets),
         "swing" => swing_show(assets),
+        "cast" => cast_show(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -369,6 +370,80 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     let spacing = app::tilted(40.0).1;
     let chain = Chain::new(locks, people::LOCK_GAP);
     Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0, chain, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// The cast: a candidate for every guild in two rows, all turning together a step at a time (CAST_TURN=0: still).
+fn cast_show(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let mut objects = Vec::new();
+    let names = ["fighter", "thief", "white-mage", "black-mage", "green-mage", "smith2", "monk", "sage", "red-mage", "bard"];
+    for (k, name) in names.iter().enumerate() {
+        let id = format!("person-cast-{name}");
+        let def = assets.def(&id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        let pos = [28.0 + (k % 5) as f32 * 45.0, 84.0 + (k / 5) as f32 * 112.0];
+        objects.push(Object { tall: 1.0, def, paint: 0, pos, turn: 0.0, alt: 0.0, phase: k as f32 * 0.13, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    }
+    // the Green Mage's eagle on the wing beside her; the Black Mage's wand throws its light, sparks rising from it
+    let eagle = assets.def("person-pet-eagle").ok_or("no eagle: run growexport")?;
+    let (gm, bm) = (objects[4].pos, objects[3].pos);
+    objects.push(Object { tall: 1.0, def: eagle, paint: 0, pos: [gm[0] + 13.0, gm[1] - 2.0], turn: 0.0, alt: 36.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    let spark = assets.def("bug-firefly").ok_or("no firefly sprite")?;
+    for k in 0..5 {
+        objects.push(Object { tall: 1.0, def: spark, paint: 0, pos: [bm[0] + 8.0, bm[1] + 3.0], turn: 0.0, alt: 14.0, phase: k as f32 * 0.37, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    }
+    let mut scene = Scene::new(objects, [236.0, 280.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.lights.push(Light { pos: [118.0, 110.0], radius: 150.0, colour: [1.0, 0.8, 0.6], strength: 0.4 });
+    scene.lights.push(Light { pos: [bm[0] + 8.0, bm[1] + 4.0], radius: 26.0, colour: [0.5, 1.0, 0.9], strength: 0.9 });
+    scene.focus = [118.0, 118.0];
+    let turning = std::env::var("CAST_TURN").map_or(true, |v| v != "0");
+    Ok(Setup { play: Some(Box::new(Turntable { t: 0.0, n: names.len(), turning })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+struct Turntable {
+    t: f32,
+    n: usize,
+    turning: bool,
+}
+
+impl Play for Turntable {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        self.t += dt;
+        if self.turning {
+            let step = (self.t / 1.2).floor() * std::f32::consts::FRAC_PI_4;
+            for o in scene.objects.iter_mut().take(self.n) {
+                o.turn = step;
+            }
+        }
+        // the eagle circles on the wing; the wand's sparks spiral up and fade out at the top
+        let n = self.n;
+        let gm = scene.objects[4].pos;
+        let a = self.t * 1.1;
+        let e = &mut scene.objects[n];
+        e.pos = [gm[0] + 15.0 * a.cos(), gm[1] - 4.0 + 9.0 * a.sin()];
+        e.turn = susuki::scene::facing([-a.sin(), a.cos() * 0.6]);
+        e.alt = 38.0 + 3.0 * (self.t * 2.0).sin();
+        let bm = scene.objects[3].pos;
+        for k in 0..5 {
+            let u = (self.t * 0.6 + k as f32 * 0.2).fract();
+            let s = &mut scene.objects[n + 1 + k];
+            let w = u * 9.0 + k as f32 * 1.3;
+            s.pos = [bm[0] + 8.0 + (2.0 + 3.0 * u) * w.cos(), bm[1] + 3.0 + (1.0 + 2.0 * u) * w.sin()];
+            s.alt = 14.0 + 16.0 * u;
+        }
+    }
+    fn done(&self) -> bool {
+        self.t > 1.2 * 8.0
+    }
+    fn report(&self, _cut: bool) -> bool {
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        [118.0, 118.0]
+    }
 }
 
 /// The Smith's hammer swing, from four sides at once (SWING_ID picks another object).

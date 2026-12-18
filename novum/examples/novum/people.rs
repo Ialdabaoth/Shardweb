@@ -124,20 +124,6 @@ pub enum Mat {
 }
 
 impl Mat {
-    fn ramp(self) -> &'static Ramp {
-        match self {
-            Mat::Skin => &SKIN,
-            Mat::Hair => &AUBURN,
-            Mat::Shirt => &CREAM,
-            Mat::Apron => &LEATHER,
-            Mat::Trousers => &SLATE,
-            Mat::Boots | Mat::Gloves => &DARK_LEATHER,
-            Mat::Bronze => &BRONZE,
-            Mat::Iron => &IRON,
-            Mat::Wood => &WOOD,
-            Mat::Glass | Mat::Gem => &GLASS,
-        }
-    }
     /// Cloth edged in bronze where it meets something else.
     fn trimmed(self) -> bool {
         matches!(self, Mat::Apron)
@@ -315,6 +301,7 @@ pub struct Figure {
     pub head: V3,
     /// How the head has moved from rest (carries the tail's root).
     pub carry: Rigid,
+    pub pal: Pal,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -323,6 +310,20 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 }
 
 impl Figure {
+    fn ramp(&self, m: Mat) -> &Ramp {
+        match m {
+            Mat::Skin => &self.pal.skin,
+            Mat::Hair => &self.pal.hair,
+            Mat::Shirt => &self.pal.top,
+            Mat::Apron => &self.pal.over,
+            Mat::Trousers => &self.pal.legs,
+            Mat::Boots | Mat::Gloves => &self.pal.boots,
+            Mat::Bronze => &self.pal.trim,
+            Mat::Iron => &self.pal.metal,
+            Mat::Wood => &self.pal.wood,
+            Mat::Glass | Mat::Gem => &GLASS,
+        }
+    }
     fn field(&self, p: V3) -> f32 {
         self.parts.iter().fold(f32::MAX, |acc, q| if acc == f32::MAX { q.shape.d(p) } else { smin(acc, q.shape.d(p), 0.6) })
     }
@@ -382,7 +383,7 @@ impl Figure {
                     // trim: only the bottom hem of trimmed cloth (bronze is an accent, not a border)
                     let edge = m.trimmed() && get(x, y, z - 1) != Some(m) && get(x, y, z + 1) == Some(m);
                     // the whole ramp, dark to light: deep darks anchor the figure, the lights are few
-                    let ramp = if edge { &BRONZE } else { m.ramp() };
+                    let ramp = if edge { &self.pal.trim } else { self.ramp(m) };
                     // shade from what hangs over it: the fringe on the brow, the chin on the neck, the head on the
                     // shoulders, the bib on the belly (solid voxels of another part above, and above toward the front)
                     let me = holder[at(x as usize, y as usize, z as usize)];
@@ -518,28 +519,294 @@ impl Build {
 }
 
 pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
+    person(&SMITH, pose, build)
+}
+
+/// Every material's ramp for one character.
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub skin: Ramp,
+    pub hair: Ramp,
+    /// The top (shirt, tunic, robe's body).
+    pub top: Ramp,
+    /// What is worn over (apron, robe's skirt, sash, scarf, cap).
+    pub over: Ramp,
+    pub legs: Ramp,
+    pub boots: Ramp,
+    /// Trim and small metal (buckles, rings, rims).
+    pub trim: Ramp,
+    /// Big metal (plate, blades, a hammer's head).
+    pub metal: Ramp,
+    pub wood: Ramp,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hair {
+    /// A high tail through a ring (the Smith).
+    HighTail,
+    /// Short and spiky.
+    Short,
+    /// Chin length, with a little tail at the nape.
+    Bob,
+    /// A big soft mop.
+    Fluffy,
+    /// Straight down the back, this many units long.
+    Straight(f32),
+    /// Two braids from behind the ears, this long.
+    Braids(f32),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Outfit {
+    /// Shirt with rolled sleeves, leather apron, trousers into heavy boots.
+    Smith,
+    /// Plate: cuirass, pauldrons, vambraces, greaves.
+    Plate,
+    /// Close dark wraps, a scarf.
+    Shinobi,
+    /// A shrine maiden's white top with wide sleeves over a long pleated skirt.
+    Miko,
+    /// A long robe with wide sleeves, trimmed.
+    Robe,
+    /// A hunter's tunic and bracers, a quiver on the back.
+    Leathers,
+    /// A dancer's silks: bare arms with bangles, a short top, billowing trousers, trailing sashes.
+    Silk,
+    /// A jaunty doublet with puffed sleeves, a short skirted tunic, hose, a feathered cap.
+    Jaunty,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tool {
+    None,
+    Hammer,
+    /// A sword, and a shield on the other arm.
+    Sword,
+    Dagger,
+    /// A shepherd's crook taller than she is, a bell-gem in the hook.
+    Crook,
+    /// A wand with a glowing tip.
+    Wand,
+    Bow,
+    Flute,
+    /// A big book carried at the side.
+    Book,
+    /// A short sword, and a tower shield on the other arm.
+    Tower,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hat {
+    None,
+    /// A scholar's square cap with a tassel.
+    Scholar,
+    /// An open helm with a crest across it, ear to ear.
+    Crest,
+}
+
+/// A character's look.
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub pal: Pal,
+    pub iris: [[u8; 3]; 3],
+    pub hair: Hair,
+    pub outfit: Outfit,
+    pub tool: Tool,
+    pub goggles: bool,
+    pub glasses: bool,
+    pub mask: bool,
+    pub hat: Hat,
+}
+
+pub const GOLD: Ramp = [[120, 72, 28], [196, 140, 40], [240, 196, 72], [255, 240, 160]];
+pub const MOCHA: Ramp = [[74, 44, 48], [120, 76, 64], [160, 108, 84], [196, 146, 112]];
+pub const BLUE_BLACK: Ramp = [[14, 16, 34], [28, 34, 66], [48, 60, 104], [90, 110, 160]];
+pub const STEEL: Ramp = [[52, 60, 84], [104, 118, 146], [170, 184, 204], [236, 244, 252]];
+pub const PURPLE: Ramp = [[52, 24, 84], [98, 48, 140], [146, 84, 190], [196, 140, 230]];
+pub const NIGHT: Ramp = [[14, 14, 22], [30, 30, 44], [52, 52, 72], [84, 86, 110]];
+pub const BLONDE: Ramp = [[150, 98, 52], [206, 158, 72], [240, 206, 110], [255, 240, 170]];
+pub const WHITE: Ramp = [[130, 134, 168], [190, 194, 214], [232, 234, 240], [255, 255, 255]];
+pub const MIKO_RED: Ramp = [[92, 18, 36], [156, 30, 44], [208, 52, 52], [240, 104, 84]];
+pub const ROBE_BLACK: Ramp = [[16, 12, 26], [34, 28, 50], [58, 48, 80], [92, 80, 120]];
+pub const FOREST: Ramp = [[22, 52, 40], [40, 88, 56], [72, 128, 72], [124, 172, 96]];
+pub const STRAWBERRY: Ramp = [[150, 70, 60], [214, 118, 90], [244, 170, 130], [255, 214, 180]];
+pub const SAFFRON: Ramp = [[140, 70, 20], [210, 130, 30], [244, 184, 60], [255, 226, 130]];
+pub const SILK_PINK: Ramp = [[150, 90, 120], [214, 150, 176], [244, 196, 214], [255, 232, 240]];
+pub const BROWN: Ramp = [[60, 36, 28], [102, 64, 40], [146, 98, 58], [190, 142, 92]];
+pub const ROSE: Ramp = [[110, 30, 60], [176, 56, 88], [224, 100, 124], [250, 160, 170]];
+pub const NAVY: Ramp = [[18, 22, 50], [32, 44, 90], [52, 72, 130], [90, 116, 170]];
+
+const GREEN_EYES: [[u8; 3]; 3] = [[34, 84, 74], [56, 138, 104], [128, 204, 156]];
+const BLUE_EYES: [[u8; 3]; 3] = [[30, 60, 130], [60, 120, 210], [140, 200, 250]];
+const BROWN_EYES: [[u8; 3]; 3] = [[60, 34, 24], [120, 72, 40], [190, 130, 80]];
+const VIOLET_EYES: [[u8; 3]; 3] = [[60, 30, 110], [120, 70, 190], [190, 150, 240]];
+const AMBER_EYES: [[u8; 3]; 3] = [[110, 60, 20], [200, 130, 40], [250, 200, 110]];
+const ROSE_EYES: [[u8; 3]; 3] = [[120, 40, 70], [200, 80, 110], [250, 160, 180]];
+
+pub const SMITH: Look = Look {
+    pal: Pal { skin: SKIN, hair: AUBURN, top: CREAM, over: LEATHER, legs: SLATE, boots: DARK_LEATHER, trim: BRONZE, metal: IRON, wood: WOOD },
+    iris: GREEN_EYES, hair: Hair::HighTail, outfit: Outfit::Smith, tool: Tool::Hammer, goggles: true, glasses: false, mask: false, hat: Hat::None,
+};
+/// Candidates for the other guilds (Heph 2026-12-18).
+pub const FIGHTER: Look = Look {
+    pal: Pal { skin: MOCHA, hair: BLUE_BLACK, top: NAVY, over: NAVY, legs: NAVY, boots: STEEL, trim: GOLD, metal: STEEL, wood: WOOD },
+    iris: BLUE_EYES, hair: Hair::Short, outfit: Outfit::Plate, tool: Tool::Sword, goggles: false, glasses: false, mask: false, hat: Hat::None,
+};
+pub const THIEF: Look = Look {
+    pal: Pal { skin: SKIN, hair: PURPLE, top: NIGHT, over: PURPLE, legs: NIGHT, boots: NIGHT, trim: IRON, metal: IRON, wood: DARK_LEATHER },
+    iris: VIOLET_EYES, hair: Hair::Bob, outfit: Outfit::Shinobi, tool: Tool::Dagger, goggles: false, glasses: false, mask: true, hat: Hat::None,
+};
+pub const WHITE_MAGE: Look = Look {
+    pal: Pal { skin: SKIN, hair: BLONDE, top: WHITE, over: MIKO_RED, legs: MIKO_RED, boots: WHITE, trim: GOLD, metal: GOLD, wood: BLONDE },
+    iris: BLUE_EYES, hair: Hair::Braids(15.0), outfit: Outfit::Miko, tool: Tool::Crook, goggles: false, glasses: false, mask: false, hat: Hat::None,
+};
+pub const BLACK_MAGE: Look = Look {
+    pal: Pal { skin: SKIN, hair: PURPLE, top: ROBE_BLACK, over: ROBE_BLACK, legs: ROBE_BLACK, boots: NIGHT, trim: GOLD, metal: GOLD, wood: DARK_LEATHER },
+    iris: VIOLET_EYES, hair: Hair::Straight(13.0), outfit: Outfit::Robe, tool: Tool::Wand, goggles: false, glasses: true, mask: false, hat: Hat::None,
+};
+pub const GREEN_MAGE: Look = Look {
+    pal: Pal { skin: SKIN, hair: BLONDE, top: FOREST, over: LEATHER, legs: DARK_LEATHER, boots: DARK_LEATHER, trim: BRONZE, metal: IRON, wood: SAFFRON },
+    iris: GREEN_EYES, hair: Hair::Straight(19.0), outfit: Outfit::Leathers, tool: Tool::Bow, goggles: false, glasses: false, mask: false, hat: Hat::None,
+};
+pub const MONK: Look = Look {
+    pal: Pal { skin: SKIN, hair: STRAWBERRY, top: SAFFRON, over: SILK_PINK, legs: SILK_PINK, boots: SAFFRON, trim: GOLD, metal: GOLD, wood: WOOD },
+    iris: ROSE_EYES, hair: Hair::Braids(23.0), outfit: Outfit::Silk, tool: Tool::None, goggles: false, glasses: false, mask: false, hat: Hat::None,
+};
+pub const BARD: Look = Look {
+    pal: Pal { skin: SKIN, hair: BROWN, top: ROSE, over: FOREST, legs: CREAM, boots: DARK_LEATHER, trim: GOLD, metal: STEEL, wood: WOOD },
+    iris: AMBER_EYES, hair: Hair::Fluffy, outfit: Outfit::Jaunty, tool: Tool::Flute, goggles: false, glasses: false, mask: false, hat: Hat::None,
+};
+
+pub const DEEP: Ramp = [[48, 28, 34], [84, 52, 48], [122, 80, 64], [160, 112, 88]];
+pub const TEAL: Ramp = [[12, 52, 64], [20, 96, 104], [44, 148, 146], [110, 204, 190]];
+pub const RED_PLATE: Ramp = [[90, 16, 28], [160, 32, 40], [214, 60, 52], [250, 130, 100]];
+pub const SAGE: Look = Look {
+    pal: Pal { skin: DEEP, hair: NIGHT, top: TEAL, over: TEAL, legs: TEAL, boots: NIGHT, trim: STEEL, metal: STEEL, wood: DARK_LEATHER },
+    iris: AMBER_EYES, hair: Hair::Short, outfit: Outfit::Robe, tool: Tool::Book, goggles: false, glasses: false, mask: false, hat: Hat::Scholar,
+};
+pub const RED_MAGE: Look = Look {
+    pal: Pal { skin: SKIN, hair: BROWN, top: CREAM, over: LEATHER, legs: MIKO_RED, boots: RED_PLATE, trim: GOLD, metal: RED_PLATE, wood: WOOD },
+    iris: BROWN_EYES, hair: Hair::Straight(8.0), outfit: Outfit::Plate, tool: Tool::Tower, goggles: false, glasses: false, mask: false, hat: Hat::Crest,
+};
+
+/// The Green Mage's eagle, frame `k` of 4 of its wingbeat: brown wings and back, a white head and tail, a gold beak.
+pub fn eagle(k: usize) -> Figure {
+    let flap = [1.6f32, 0.4, -1.2, 0.4][k % 4];
+    let c = [0.0, 0.0, 5.0];
+    let mut p = Vec::new();
+    p.push(ell(add(c, [0.0, 4.3, 0.6]), [0.5, 0.8, 0.45], Mat::Bronze));
+    p.push(ell(add(c, [0.0, 3.0, 0.9]), [1.3, 1.4, 1.2], Mat::Skin));
+    p.push(ell(add(c, [0.0, -3.6, 0.0]), [1.6, 1.6, 0.5], Mat::Skin));
+    for sx in [-1.0f32, 1.0] {
+        p.push(tube(add(c, [sx * 1.2, 0.2, 0.3]), add(c, [sx * 4.4, -0.2, 0.3 + flap]), 1.6, 1.3, Mat::Hair));
+        p.push(tube(add(c, [sx * 4.4, -0.2, 0.3 + flap]), add(c, [sx * 7.6, -1.0, 0.3 + flap * 1.9]), 1.3, 0.6, Mat::Hair));
+    }
+    p.push(ell(c, [1.7, 3.0, 1.5], Mat::Hair));
+    Figure { parts: p, face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
+}
+
+/// A person: `look` on the shared body and rig, in `pose`, at `build`.
+pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
+    use Outfit as O;
+    let outfit = look.outfit;
     let head = [0.0, 0.3, 26.4];
     let hr = [5.2, 4.2, 4.6];
     let mut p = Vec::new();
-    // the face's features first, so nothing swallows them: goggles on the brow
-    for sx in [-1.0f32, 1.0] {
-        p.push(ell([sx * 1.7, head[1] + 2.9, head[2] + 4.6], [1.0, 0.8, 0.85], Mat::Glass));
-        p.push(ell([sx * 1.7, head[1] + 2.7, head[2] + 4.5], [1.35, 0.95, 1.15], Mat::Bronze));
+    if look.goggles {
+        // goggles pushed up on the brow, their strap round the head above the ears
+        for sx in [-1.0f32, 1.0] {
+            p.push(ell([sx * 1.7, head[1] + 2.9, head[2] + 4.6], [1.0, 0.8, 0.85], Mat::Glass));
+            p.push(ell([sx * 1.7, head[1] + 2.7, head[2] + 4.5], [1.35, 0.95, 1.15], Mat::Bronze));
+        }
+        p.push(Part {
+            shape: Shape::And(Box::new(Shape::Ell(head, add(hr, [0.55, 0.55, 0.55]))), Box::new(Shape::Boxy([0.0, 0.0, head[2] + 4.4], [9.0, 9.0, 0.55], 0.0))),
+            mat: Mat::Bronze,
+        });
     }
-    // goggle strap round the head, above the ears
-    p.push(Part {
-        shape: Shape::And(Box::new(Shape::Ell(head, add(hr, [0.55, 0.55, 0.55]))), Box::new(Shape::Boxy([0.0, 0.0, head[2] + 4.4], [9.0, 9.0, 0.55], 0.0))),
-        mat: Mat::Bronze,
-    });
-    // the tail: a bronze ring high at the back, then the hair rising and falling behind in a thick tapering lock
-    let ring = [0.0, head[1] - 3.6, head[2] + 3.4];
-    p.push(tube(add(ring, [-0.5, 0.0, 0.0]), add(ring, [0.5, -0.9, 0.5]), 1.5, 1.5, Mat::Bronze));
-    let tail = [add(ring, [0.0, -0.8, 0.6]), add(ring, [0.0, -3.0, 1.4]), add(ring, [0.3, -4.6, -1.0]), add(ring, [0.6, -5.0, -5.0]), add(ring, [0.3, -4.4, -9.0]), add(ring, [-0.2, -3.6, -12.0])];
-    let radii = [1.5, 2.1, 2.2, 1.9, 1.4, 0.6];
-    for k in 0..if pose.tail { tail.len() - 1 } else { 1 } {
-        for dx in [-0.9f32, 0.9] {
-            let spread = 1.0 + 0.6 * k as f32 / tail.len() as f32;
-            p.push(tube(add(tail[k], [dx * spread, 0.0, 0.0]), add(tail[k + 1], [dx * spread * 1.1, 0.0, 0.0]), radii[k] * 1.15, radii[k + 1] * 1.15, Mat::Hair));
+    match look.hat {
+        Hat::Scholar => {
+            // a flat square board on a close cap, a tassel hanging from its corner
+            p.push(tube([3.4, head[1] + 2.6, head[2] + 6.6], [4.4, head[1] + 2.8, head[2] + 3.2], 0.45, 0.6, Mat::Bronze));
+            p.push(boxy([0.0, head[1] - 0.2, head[2] + 6.6], [4.6, 4.4, 0.5], 0.2, Mat::Apron));
+            p.push(ell([0.0, head[1] - 0.4, head[2] + 4.6], [4.0, 3.6, 2.0], Mat::Apron));
+        }
+        Hat::Crest => {
+            // a brush crest from ear to ear on an open helm with a bright brow band
+            p.push(boxy([0.0, head[1] - 0.6, head[2] + 7.4], [5.6, 0.9, 1.6], 0.5, Mat::Trousers));
+            p.push(Part {
+                shape: Shape::And(Box::new(Shape::Ell(head, add(hr, [0.9, 0.9, 0.9]))), Box::new(Shape::Boxy([0.0, 0.0, head[2] + 3.6], [9.0, 9.0, 0.6], 0.0))),
+                mat: Mat::Bronze,
+            });
+            p.push(Part {
+                shape: Shape::And(Box::new(Shape::Ell(add(head, [0.0, -0.6, 0.6]), add(hr, [0.8, 0.7, 0.9]))), Box::new(Shape::Boxy([0.0, -3.0, head[2] + 6.0], [9.0, 6.4, 2.6], 0.0))),
+                mat: Mat::Iron,
+            });
+        }
+        Hat::None => {}
+    }
+    if outfit == O::Jaunty {
+        // a soft cap set aslant, a long feather swept back from it
+        p.push(tube([2.6, head[1] + 0.5, head[2] + 5.6], [5.4, head[1] - 4.6, head[2] + 8.6], 0.55, 0.2, Mat::Shirt));
+        p.push(ell([0.8, head[1] - 0.2, head[2] + 5.0], [4.6, 4.0, 1.5], Mat::Apron));
+    }
+    if outfit == O::Shinobi {
+        // a headband, its ends loose behind
+        p.push(Part {
+            shape: Shape::And(Box::new(Shape::Ell(head, add(hr, [0.5, 0.5, 0.5]))), Box::new(Shape::Boxy([0.0, 0.0, head[2] + 3.4], [9.0, 9.0, 0.6], 0.0))),
+            mat: Mat::Apron,
+        });
+        for dx in [-0.8f32, 0.9] {
+            p.push(tube([dx, head[1] - 4.6, head[2] + 3.2], [dx * 2.4, head[1] - 6.6, head[2] - 0.6 + dx], 0.6, 0.3, Mat::Apron));
+        }
+    }
+    match look.hair {
+        Hair::HighTail => {
+            // a ring high at the back, then the hair rising and falling behind in a thick tapering lock
+            let ring = [0.0, head[1] - 3.6, head[2] + 3.4];
+            p.push(tube(add(ring, [-0.5, 0.0, 0.0]), add(ring, [0.5, -0.9, 0.5]), 1.5, 1.5, Mat::Bronze));
+            let tail = [add(ring, [0.0, -0.8, 0.6]), add(ring, [0.0, -3.0, 1.4]), add(ring, [0.3, -4.6, -1.0]), add(ring, [0.6, -5.0, -5.0]), add(ring, [0.3, -4.4, -9.0]), add(ring, [-0.2, -3.6, -12.0])];
+            let radii = [1.5, 2.1, 2.2, 1.9, 1.4, 0.6];
+            for k in 0..if pose.tail { tail.len() - 1 } else { 1 } {
+                for dx in [-0.9f32, 0.9] {
+                    let spread = 1.0 + 0.6 * k as f32 / tail.len() as f32;
+                    p.push(tube(add(tail[k], [dx * spread, 0.0, 0.0]), add(tail[k + 1], [dx * spread * 1.1, 0.0, 0.0]), radii[k] * 1.15, radii[k + 1] * 1.15, Mat::Hair));
+                }
+            }
+        }
+        Hair::Short => {
+            // spikes up and back from the crown
+            for (x, y, up) in [(-2.6f32, -1.0f32, 2.2f32), (0.0, 0.6, 2.8), (2.6, -1.0, 2.2), (-1.4, -3.0, 2.0), (1.6, -3.2, 1.8), (0.0, -4.4, 0.6)] {
+                p.push(tube([x * 0.8, head[1] + y * 0.8, head[2] + 4.0], [x * 1.3, head[1] + y * 1.4 - 0.6, head[2] + 4.6 + up], 1.5, 0.3, Mat::Hair));
+            }
+        }
+        Hair::Bob => {
+            // a little tail tied at the nape
+            p.push(tube([0.0, head[1] - 4.6, head[2] - 1.0], [0.0, head[1] - 6.6, head[2] - 4.6], 1.2, 0.4, Mat::Hair));
+            p.push(ell([0.0, head[1] - 4.7, head[2] - 0.8], [1.0, 0.9, 0.8], Mat::Apron));
+        }
+        Hair::Fluffy => {
+            for (x, y, z, r) in [(-3.6f32, 0.6f32, 3.4f32, 2.6f32), (3.6, 0.6, 3.4, 2.6), (0.0, 1.6, 4.6, 2.6), (-4.6, -1.6, 1.0, 2.4), (4.6, -1.6, 1.0, 2.4), (0.0, -3.6, 3.0, 3.2), (-2.4, -3.2, 0.0, 2.4), (2.4, -3.2, 0.0, 2.4), (0.0, -0.6, 5.6, 2.8)] {
+                p.push(ell([x, head[1] + y, head[2] + z], [r, r, r * 0.9], Mat::Hair));
+            }
+        }
+        Hair::Straight(len) => {
+            // a smooth curtain down the back, parted to fall behind the shoulders
+            for dx in [-2.4f32, 0.0, 2.4] {
+                p.push(tube([dx, head[1] - 3.2, head[2] + 1.0], [dx * 1.15, head[1] - 3.9, head[2] - len], 2.3, 1.5, Mat::Hair));
+            }
+        }
+        Hair::Braids(len) => {
+            // two braids from behind the ears: beads of hair down to a tie
+            for sx in [-1.0f32, 1.0] {
+                let n = (len / 1.5) as usize;
+                for k in 0..n {
+                    let t = k as f32 / n as f32;
+                    let c = [sx * (5.2 + 0.5 * t), head[1] - 1.4 + 0.4 * t, head[2] - 2.0 - len * t];
+                    p.push(ell(c, [1.25 - 0.35 * t + if k % 2 == 0 { 0.2 } else { 0.0 }, 1.2 - 0.3 * t, 1.0], Mat::Hair));
+                }
+                p.push(ell([sx * 5.7, head[1] - 1.0, head[2] - 2.0 - len], [0.8, 0.8, 0.7], Mat::Bronze));
+                p.push(ell([sx * 5.7, head[1] - 1.0, head[2] - 3.2 - len], [0.7, 0.7, 0.9], Mat::Hair));
+            }
         }
     }
     // bangs: locks hanging over the brow, and longer ones down past the cheeks
@@ -547,8 +814,13 @@ pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
         let a = [x * 0.8, head[1] + 2.6, head[2] + 4.2];
         p.push(tube(a, [x, head[1] + 3.9 + fwd, head[2] + 4.2 - down], 1.1, 0.35, Mat::Hair));
     }
+    let side = match look.hair {
+        Hair::Short => 2.0,
+        Hair::Bob | Hair::Straight(_) => 6.4,
+        _ => 4.4,
+    };
     for sx in [-1.0f32, 1.0] {
-        p.push(tube([sx * 5.4, head[1] - 1.2, head[2] + 2.5], [sx * 5.6, head[1] - 0.8, head[2] - 4.4], 1.2, 0.45, Mat::Hair));
+        p.push(tube([sx * 5.4, head[1] - 1.2, head[2] + 2.5], [sx * 5.6, head[1] - 0.8, head[2] - side], 1.2, 0.45, Mat::Hair));
     }
     // the hair's mass: the head grown a little, up and back, with the face left open in front
     p.push(Part {
@@ -574,7 +846,7 @@ pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
             }
         };
     }
-    if build.detail {
+    if build.detail && outfit == O::Smith {
         // what a taller body has room for: the apron's straps over the shoulders, a pocket on its skirt with a
         // stud, a pouch on the belt at the right hip, leather patches on the knees
         for sx in [-1.0f32, 1.0] {
@@ -591,75 +863,258 @@ pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
         p.push(ell([2.2, 1.6, 7.4], [1.2, 0.7, 0.9], Mat::Apron));
         tag!(SHIN_R);
     }
+    if matches!(outfit, O::Shinobi | O::Leathers) {
+        // a scarf or hood's collar round the neck, an end trailing behind
+        p.push(ell([0.0, 0.3, 20.4], [2.7, 2.3, 1.0], Mat::Apron));
+        if outfit == O::Shinobi {
+            p.push(tube([-1.6, -1.6, 20.2], [-3.2, -4.4, 15.0], 0.9, 0.4, Mat::Apron));
+        }
+        tag!(TORSO);
+    }
+    if outfit == O::Leathers {
+        // a quiver slung across the back, fletchings showing over the shoulder
+        for dx in [-0.5f32, 0.4] {
+            p.push(ell([2.6 + dx, -2.9, 21.6 + dx], [0.4, 0.4, 0.8], Mat::Shirt));
+        }
+        p.push(tube([-1.8, -2.6, 13.6], [2.4, -2.8, 20.6], 1.1, 1.2, Mat::Apron));
+        tag!(TORSO);
+    }
+    if outfit == O::Silk {
+        // sashes trailing from the hips
+        for (sx, back) in [(-1.0f32, -1.0f32), (1.0, -1.6)] {
+            p.push(tube([sx * 2.8, back, 12.4], [sx * 4.6, back - 2.4, 5.0], 0.9, 0.35, Mat::Shirt));
+        }
+        tag!(PELVIS);
+    }
     p.push(tube([0.0, 0.0, 19.8], [0.0, 0.2, 22.4], 1.2, 1.2, Mat::Skin));
     tag!(TORSO);
-    // the hammer: an iron head lying on the ground at the right, long way across, bronze bands near its ends and a
-    // gem in the face turned out; the haft up into the right hand
     let hh = [8.0, 3.2, 3.0];
     let hand = [5.4, 1.5, 12.0];
     let lhand = [-5.3, 1.1, 12.2];
-    p.push(ell([hh[0], hh[1] + 2.85, hh[2] + 0.1], [1.0, 0.6, 1.0], Mat::Gem));
-    for sx in [-1.0f32, 1.0] {
-        p.push(boxy([hh[0] + sx * 2.5, hh[1], hh[2]], [0.5, 2.95, 2.95], 0.5, Mat::Bronze));
+    match look.tool {
+        Tool::Hammer => {
+            // an iron head lying on the ground at the right, long way across, bands near its ends and a gem in the
+            // face turned out; the haft up into the right hand
+            p.push(ell([hh[0], hh[1] + 2.85, hh[2] + 0.1], [1.0, 0.6, 1.0], Mat::Gem));
+            for sx in [-1.0f32, 1.0] {
+                p.push(boxy([hh[0] + sx * 2.5, hh[1], hh[2]], [0.5, 2.95, 2.95], 0.5, Mat::Bronze));
+            }
+            p.push(boxy(hh, [3.9, 2.6, 2.6], 0.8, Mat::Iron));
+        }
+        Tool::Sword => {
+            // point down and a little forward: pommel, grip, a broad guard, the blade
+            p.push(ell(add(hand, [0.0, -0.3, 1.9]), [0.7, 0.7, 0.7], Mat::Bronze));
+            p.push(boxy(add(hand, [0.0, 0.6, -1.6]), [2.0, 0.5, 0.45], 0.2, Mat::Bronze));
+            p.push(tube(add(hand, [0.0, 0.7, -1.8]), add(hand, [0.0, 2.6, -10.6]), 0.95, 0.35, Mat::Iron));
+        }
+        Tool::Dagger => {
+            p.push(boxy(add(hand, [0.0, 0.5, -1.4]), [1.1, 0.4, 0.35], 0.2, Mat::Iron));
+            p.push(tube(add(hand, [0.0, 0.6, -1.6]), add(hand, [0.0, 1.6, -5.6]), 0.7, 0.25, Mat::Iron));
+        }
+        Tool::Crook => {
+            // a staff from the ground to over her head, curling forward into a hook; a bell-gem hangs in it
+            p.push(ell(add(hand, [1.0, 4.4, 16.6]), [0.75, 0.75, 0.9], Mat::Gem));
+            let top = add(hand, [0.0, 0.2, 18.0]);
+            for (a, b) in [([0.0f32, 0.0f32, 0.0f32], [0.0f32, 1.2f32, 1.9f32]), ([0.0, 1.2, 1.9], [0.0, 2.8, 1.7]), ([0.0, 2.8, 1.7], [0.0, 3.6, 0.2])] {
+                p.push(tube(add(top, add(a, [1.0, 2.0, 0.0])), add(top, add(b, [1.0, 2.0, 0.0])), 0.8, 0.7, Mat::Wood));
+            }
+            p.push(tube(add(hand, [1.0, 2.2, -11.4]), add(top, [1.0, 2.0, 0.0]), 0.8, 0.8, Mat::Wood));
+            p.push(tube(add(hand, [1.0, 2.2, 13.4]), add(hand, [1.0, 2.2, 14.4]), 1.05, 1.05, Mat::Bronze));
+        }
+        Tool::Wand => {
+            p.push(ell(add(hand, [0.0, 2.9, 4.9]), [1.0, 1.0, 1.0], Mat::Gem));
+            p.push(tube(add(hand, [0.0, 2.3, 3.9]), add(hand, [0.0, 2.6, 4.4]), 0.7, 0.7, Mat::Bronze));
+            p.push(tube(add(hand, [0.0, -0.3, -0.8]), add(hand, [0.0, 2.6, 4.4]), 0.5, 0.35, Mat::Wood));
+        }
+        Tool::Bow => {
+            // a recurve held upright at its middle
+            let pts = [[0.0f32, -0.6f32, 8.6f32], [0.0, 1.0, 6.6], [0.0, 2.2, 3.4], [0.0, 2.5, 0.0], [0.0, 2.2, -3.4], [0.0, 1.0, -6.6], [0.0, -0.6, -8.6]];
+            for w in pts.windows(2) {
+                p.push(tube(add(hand, add(w[0], [1.2, 0.6, 0.0])), add(hand, add(w[1], [1.2, 0.6, 0.0])), 0.75, 0.75, Mat::Wood));
+            }
+            p.push(tube(add(hand, [0.0, 2.3, -1.0]), add(hand, [0.0, 2.3, 1.0]), 0.75, 0.75, Mat::Apron));
+        }
+        Tool::Book => {
+            // a thick book hanging in the hand: pages between covers, a clasp
+            p.push(ell(add(hand, [0.0, 1.9, -2.4]), [0.45, 0.4, 0.45], Mat::Bronze));
+            p.push(boxy(add(hand, [0.0, 0.4, -2.4]), [0.7, 1.9, 2.4], 0.1, Mat::Shirt));
+            p.push(boxy(add(hand, [0.0, 0.5, -2.4]), [1.1, 1.8, 2.6], 0.2, Mat::Wood));
+        }
+        Tool::Tower => {
+            p.push(ell(add(hand, [0.0, -0.3, 1.9]), [0.7, 0.7, 0.7], Mat::Bronze));
+            p.push(boxy(add(hand, [0.0, 0.6, -1.4]), [1.5, 0.5, 0.45], 0.2, Mat::Bronze));
+            p.push(tube(add(hand, [0.0, 0.7, -1.6]), add(hand, [0.0, 2.0, -7.6]), 1.1, 0.5, Mat::Bronze));
+        }
+        Tool::Flute => {
+            p.push(tube(add(hand, [0.0, 0.2, 1.4]), add(hand, [0.0, 1.6, -6.4]), 0.5, 0.45, Mat::Iron));
+        }
+        Tool::None => {}
     }
-    p.push(boxy(hh, [3.9, 2.6, 2.6], 0.8, Mat::Iron));
     tag!(TOOL);
-    // gloves: big hands (the right one round the haft), bronze cuffs
-    p.push(ell(hand, [1.65, 1.65, 1.6], Mat::Gloves));
+    // hands (gloved for those who work with them), cuffs
+    let gloved = matches!(outfit, O::Smith | O::Plate | O::Shinobi | O::Leathers);
+    p.push(ell(hand, [1.65, 1.65, 1.6], if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_R);
-    p.push(ell(lhand, [1.6, 1.6, 1.55], Mat::Gloves));
+    if look.tool == Tool::Sword {
+        // the shield on the left forearm: a round face with a boss and a rim
+        p.push(ell(add(lhand, [-0.8, 2.7, 2.0]), [1.0, 0.6, 1.0], Mat::Bronze));
+        p.push(Part { shape: Shape::Cut(Box::new(Shape::Ell(add(lhand, [-0.8, 1.9, 2.0]), [3.7, 0.75, 4.1])), Box::new(Shape::Ell(add(lhand, [-0.8, 1.9, 2.0]), [3.0, 2.0, 3.4]))), mat: Mat::Bronze });
+        p.push(ell(add(lhand, [-0.8, 1.9, 2.0]), [3.5, 0.7, 3.9], Mat::Iron));
+    }
+    if look.tool == Tool::Tower {
+        // the tower shield on the left arm: a tall curved board, a boss and bands of trim
+        let c = add(lhand, [-0.9, 2.1, 0.6]);
+        p.push(ell(add(c, [0.0, 0.7, 0.0]), [1.1, 0.6, 1.1], Mat::Bronze));
+        for dz in [-5.6f32, 5.6] {
+            p.push(boxy(add(c, [0.0, 0.1, dz]), [3.5, 0.7, 0.5], 0.2, Mat::Bronze));
+        }
+        p.push(boxy(c, [3.3, 0.6, 6.4], 0.4, Mat::Iron));
+    }
+    p.push(ell(lhand, [1.6, 1.6, 1.55], if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_L);
-    p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
-    p.push(ell(add(hand, [-0.35, -0.25, 2.8]), [0.75, 0.75, 0.6], Mat::Bronze));
-    tag!(TOOL);
+    if look.tool == Tool::Hammer {
+        p.push(tube([hh[0] - 0.8, hh[1] - 0.3, hh[2] + 2.0], add(hand, [-0.3, -0.2, 2.4]), 0.65, 0.6, Mat::Wood));
+        p.push(ell(add(hand, [-0.35, -0.25, 2.8]), [0.75, 0.75, 0.6], Mat::Bronze));
+        tag!(TOOL);
+    }
+    // arms: (cuff at the wrist, forearm material and its radii wrist to elbow, sleeve material, shoulder's size)
+    let (cuff, fore, fr, sleeve, puff) = match outfit {
+        O::Smith => (true, Mat::Skin, (1.0, 1.1), Mat::Shirt, 1.7),
+        O::Plate => (true, Mat::Iron, (1.25, 1.4), Mat::Shirt, 2.5),
+        O::Shinobi => (false, Mat::Apron, (1.05, 1.15), Mat::Shirt, 1.6),
+        O::Miko | O::Robe => (false, Mat::Shirt, (2.3, 1.4), Mat::Shirt, 1.8),
+        O::Leathers => (false, Mat::Apron, (1.2, 1.25), Mat::Shirt, 1.7),
+        O::Silk => (true, Mat::Skin, (0.95, 1.05), Mat::Skin, 1.3),
+        O::Jaunty => (true, Mat::Skin, (1.0, 1.1), Mat::Shirt, 2.4),
+    };
     for (sx, w, lower, upper) in [(1.0f32, hand, LOWER_R, UPPER_R), (-1.0, lhand, LOWER_L, UPPER_L)] {
-        p.push(tube(add(w, [-sx * 0.2, -0.3, 1.2]), add(w, [-sx * 0.3, -0.4, 2.2]), 1.35, 1.3, Mat::Bronze));
-        // the arm held a little out from the body: bare forearm, the sleeve rolled above the elbow, a puffed
-        // shoulder
+        if cuff {
+            p.push(tube(add(w, [-sx * 0.2, -0.3, 1.2]), add(w, [-sx * 0.3, -0.4, 2.2]), 1.35, 1.3, Mat::Bronze));
+        }
         let elbow = [sx * 4.8, 0.1, 15.6];
-        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, 1.0, 1.1, Mat::Skin));
+        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, fr.0, fr.1, fore));
         tag!(lower);
-        p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.5, 1.5, Mat::Shirt));
-        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * 3.9, 0.0, 18.6], 1.2, 1.3, Mat::Shirt));
-        p.push(ell([sx * 3.6, 0.0, 18.8], [1.7, 1.7, 1.5], Mat::Shirt));
+        if sleeve != Mat::Skin {
+            p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.5, 1.5, sleeve));
+        } else {
+            // a bangle above the elbow
+            p.push(tube(add(elbow, [0.0, 0.0, 1.0]), add(elbow, [0.0, 0.0, 1.6]), 1.3, 1.3, Mat::Bronze));
+        }
+        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * 3.9, 0.0, 18.6], 1.2, 1.3, sleeve));
+        if outfit == O::Plate {
+            // a pauldron with a bright rim
+            p.push(tube([sx * 4.0, 0.0, 17.6], [sx * 4.2, 0.0, 18.0], 2.5, 2.5, Mat::Bronze));
+        }
+        p.push(ell([sx * 3.6 + if outfit == O::Plate { sx * 0.5 } else { 0.0 }, 0.0, 18.8], [puff, puff, puff * 0.88], if outfit == O::Plate { Mat::Iron } else { sleeve }));
         tag!(upper);
     }
-    // charms on the belt at the left hip: two short bronze cords with a bead each
-    for (k, dx) in [(0, -3.0f32), (1, -2.3)] {
-        let top = [dx, 1.9, 12.0];
-        let end = [dx - 0.2, 2.3, 9.6 - k as f32 * 0.9];
-        p.push(ell(end, [0.6, 0.6, 0.7], if k == 0 { Mat::Gem } else { Mat::Bronze }));
-        p.push(tube(top, end, 0.3, 0.3, Mat::Bronze));
+    if outfit == O::Smith {
+        // charms on the belt at the left hip: two short cords with a bead each
+        for (k, dx) in [(0, -3.0f32), (1, -2.3)] {
+            let top = [dx, 1.9, 12.0];
+            let end = [dx - 0.2, 2.3, 9.6 - k as f32 * 0.9];
+            p.push(ell(end, [0.6, 0.6, 0.7], if k == 0 { Mat::Gem } else { Mat::Bronze }));
+            p.push(tube(top, end, 0.3, 0.3, Mat::Bronze));
+        }
+        tag!(PELVIS);
+        // the apron: a narrow bib on the chest and a short skirt from the belt to above the knee
+        p.push(boxy([0.0, 2.2, 17.0], [1.9, 0.5, 1.5], 0.4, Mat::Apron));
+        tag!(TORSO);
+        p.push(boxy([0.0, 2.55, 10.9], [2.6, 0.5, 2.0], 0.4, Mat::Apron));
+        tag!(PELVIS);
     }
-    tag!(PELVIS);
-    // the apron: a narrow bib on the chest and a short skirt from the belt to above the knee, so the waist and the
-    // legs show
-    p.push(boxy([0.0, 2.2, 17.0], [1.9, 0.5, 1.5], 0.4, Mat::Apron));
-    tag!(TORSO);
-    p.push(boxy([0.0, 2.55, 10.9], [2.6, 0.5, 2.0], 0.4, Mat::Apron));
-    // belt with a bronze buckle, round the waist
+    if outfit == O::Plate {
+        // the cuirass: a bright breastplate with a crest of trim, tassets at the hips
+        p.push(boxy([0.0, 2.3, 17.6], [0.5, 0.3, 1.3], 0.2, Mat::Bronze));
+        p.push(ell([0.0, 0.3, 17.0], [3.6, 2.6, 2.9], Mat::Iron));
+        tag!(TORSO);
+        for sx in [-1.0f32, 1.0] {
+            p.push(boxy([sx * 2.3, 1.2, 10.9], [1.4, 1.5, 1.5], 0.5, Mat::Iron));
+        }
+        if look.tool == Tool::Tower {
+            // a skirt of leather strips under the tassets
+            p.push(tube([0.0, 0.0, 12.2], [0.0, 0.0, 8.2], 3.3, 4.2, Mat::Apron));
+        }
+        tag!(PELVIS);
+    }
+    if outfit == O::Miko {
+        // the white top crossed over a red collar, a big bow at the back of the waist
+        p.push(tube([-1.6, 1.6, 19.6], [0.9, 2.3, 15.6], 0.5, 0.5, Mat::Apron));
+        p.push(tube([1.6, 1.6, 19.6], [-0.2, 2.3, 17.0], 0.5, 0.5, Mat::Apron));
+        for sx in [-1.0f32, 1.0] {
+            p.push(ell([sx * 2.2, -2.6, 13.6], [2.0, 0.9, 1.5], Mat::Apron));
+        }
+        tag!(TORSO);
+    }
+    if outfit == O::Jaunty {
+        // a vest open over the doublet, a short skirted hem
+        for sx in [-1.0f32, 1.0] {
+            p.push(boxy([sx * 2.2, 1.4, 16.6], [1.0, 1.2, 2.6], 0.5, Mat::Apron));
+        }
+        tag!(TORSO);
+        p.push(tube([0.0, 0.0, 12.4], [0.0, 0.0, 9.4], 3.3, 4.3, Mat::Shirt));
+        tag!(PELVIS);
+    }
+    if outfit == O::Leathers {
+        // a leather jerkin's skirt in tabs, a strap across the chest
+        p.push(tube([-2.6, 1.8, 19.4], [2.4, 1.9, 14.4], 0.5, 0.5, Mat::Apron));
+        tag!(TORSO);
+        p.push(tube([0.0, 0.0, 12.4], [0.0, 0.0, 8.8], 3.3, 4.0, Mat::Apron));
+        tag!(PELVIS);
+    }
+    // skirts to the ankle: a pleated hakama, a robe
+    match outfit {
+        O::Miko => {
+            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 2.6], 3.0, 5.0, Mat::Trousers));
+            tag!(PELVIS);
+        }
+        O::Robe => {
+            // a sash of trim down the front, a trimmed hem (the engine's trim lines the bottom of `over`)
+            p.push(boxy([0.0, 3.3, 9.0], [0.5, 0.9, 6.0], 0.2, Mat::Bronze));
+            p.push(tube([0.0, 0.0, 13.2], [0.0, 0.0, 1.8], 3.0, 4.8, Mat::Apron));
+            tag!(PELVIS);
+        }
+        _ => {}
+    }
+    // belt (a sash for some) with a buckle, round the waist
     p.push(boxy([0.0, 2.45, 12.8], [0.9, 0.4, 0.75], 0.2, Mat::Bronze));
     p.push(Part { shape: Shape::And(Box::new(Shape::Ell([0.0, 0.0, 12.8], [3.25, 2.4, 3.0])), Box::new(Shape::Boxy([0.0, 0.0, 12.8], [9.0, 9.0, 0.7], 0.0))), mat: Mat::Apron });
     tag!(PELVIS);
-    // torso: chest, a narrow waist; then the hips
+    // torso: chest, a narrow waist (bare at the midriff for the dancer); then the hips
     p.push(ell([0.0, 0.0, 17.2], [3.2, 2.2, 2.4], Mat::Shirt));
-    p.push(ell([0.0, 0.0, 14.6], [2.5, 1.9, 1.8], Mat::Shirt));
+    p.push(ell([0.0, 0.0, 14.6], [2.5, 1.9, 1.8], if outfit == O::Silk { Mat::Skin } else { Mat::Shirt }));
     tag!(TORSO);
     p.push(ell([0.0, 0.0, 11.9], [3.2, 2.2, 1.7], Mat::Trousers));
     tag!(PELVIS);
-    // legs: apart, a little baggy at the knee, into the boots
+    // legs: apart, a little baggy at the knee (billowing for the dancer), into the boots (greaves for plate)
+    let (baggy, shin_mat, band) = match outfit {
+        O::Silk => (1.5, Mat::Trousers, true),
+        O::Plate => (1.1, Mat::Iron, true),
+        O::Smith => (1.0, Mat::Trousers, true),
+        _ => (1.0, Mat::Trousers, false),
+    };
     for (sx, thigh, shin, foot) in [(-1.0f32, THIGH_L, SHIN_L, FOOT_L), (1.0, THIGH_R, SHIN_R, FOOT_R)] {
         let hip = [sx * 1.7, 0.0, 11.6];
         let knee = [sx * 2.2, 0.4, 7.6];
         let ankle = [sx * 2.4, 0.0, 4.6];
         p.push(ell([sx * 2.4, 1.0, 1.3], [1.7, 2.6, 1.35], Mat::Boots));
         tag!(foot);
-        // boots: a tall shaft with a bronze band at the top
-        p.push(tube(ankle, add(ankle, [0.0, 0.0, 0.5]), 1.75, 1.75, Mat::Bronze));
-        p.push(tube([sx * 2.4, 0.2, 1.4], ankle, 1.6, 1.65, Mat::Boots));
-        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8, 1.45, Mat::Trousers));
+        if band {
+            p.push(tube(ankle, add(ankle, [0.0, 0.0, 0.5]), 1.75, 1.75, Mat::Bronze));
+        }
+        if outfit == O::Silk {
+            // slippers: the trousers gathered at the ankle
+            p.push(tube([sx * 2.4, 0.2, 2.6], add(ankle, [0.0, 0.0, 0.8]), 1.5, 2.3, Mat::Trousers));
+        } else {
+            p.push(tube([sx * 2.4, 0.2, 1.4], ankle, 1.6, 1.65, if outfit == O::Plate { Mat::Iron } else { Mat::Boots }));
+        }
+        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8 * baggy, 1.45 * baggy, shin_mat));
         tag!(shin);
-        p.push(tube(hip, knee, 1.6, 1.8, Mat::Trousers));
+        if outfit == O::Plate {
+            p.push(ell(add(knee, [0.0, 0.9, 0.2]), [1.4, 1.0, 1.2], Mat::Bronze));
+            tag!(shin);
+        }
+        p.push(tube(hip, knee, 1.6 * baggy, 1.8 * baggy, Mat::Trousers));
         tag!(thigh);
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
@@ -695,9 +1150,36 @@ pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
             Part { shape: Shape::Moved(Box::new(shape), moves[bone].inverse()), mat: q.mat }
         })
         .collect();
-    let face = mood_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]], pose.mood);
-    let face2 = anime_face2([[34, 84, 74], [56, 138, 104], [128, 204, 156]], [222, 120, 96]);
-    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD] }
+    let mut face = mood_face(look.iris, pose.mood);
+    if look.glasses {
+        // round rims over the eyes and a bridge between, a glint on one lens
+        let rim = look.pal.trim[2];
+        for x in [-5, -4, -3] {
+            for (xx, z) in [(x, 1), (x, -3)] {
+                face.retain(|f| !(f.0 == xx && f.1 == z || f.0 == -1 - xx && f.1 == z));
+                face.push((xx, z, rim));
+                face.push((-1 - xx, z, rim));
+            }
+        }
+        for x in [-2, -1, 0, 1] {
+            face.push((x, 0, rim));
+        }
+        for z in [0, -1, -2] {
+            face.push((-6, z, rim));
+            face.push((5, z, rim));
+        }
+    }
+    if look.mask {
+        // a cloth over the nose and mouth
+        face.retain(|f| f.1 > -3);
+        for z in [-3, -4, -5] {
+            for x in -5..=4 {
+                face.push((x, z, look.pal.over[if z == -3 { 2 } else { 1 }]));
+            }
+        }
+    }
+    let face2 = anime_face2(look.iris, [222, 120, 96]);
+    Figure { parts, face, face2, head: moves[HEAD].apply(new_head), carry: moves[HEAD], pal: look.pal }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -980,6 +1462,6 @@ pub fn lock(k: usize) -> Sheet {
     let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
     let h = (2.0 * r).ceil() as usize + 2;
     let c = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, pal: SMITH.pal };
     fig.sheet(w, h, c)
 }
