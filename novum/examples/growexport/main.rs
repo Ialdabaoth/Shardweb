@@ -305,6 +305,7 @@ fn main() {
     spell_fx(&mut out);
     // the Monk's idle with braids and sashes left off, for the spring chains
     let n = people::stance_frames("monk");
+    person("monk-walk", &(0..8).map(|k| people::grounded(&people::person(&people::MONK, &people::gait(k, &people::GRACE), &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("monk-idle", &(0..n).map(|k| people::grounded(&people::person(&people::MONK, &people::Pose { tail: false, ..people::stance("monk", k) }, &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), people::STANCE_FPS, &glow, &mut out);
     person("red-kata", &(0..people::RED_FRAMES).map(|k| people::grounded(&people::person(&people::RED_MAGE, &people::red_kata(k), &people::MID), 60, 60, 66).0).collect::<Vec<_>>(), people::RED_FPS as u32, &glow, &mut out);
     person("pet-eagle", &(0..4).map(|k| people::eagle(k).sheet_at(40, 28, 20, 2)).collect::<Vec<_>>(), 8, &[], &mut out);

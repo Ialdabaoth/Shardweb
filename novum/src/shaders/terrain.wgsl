@@ -11,6 +11,12 @@ struct Globals {
   view: vec4<f32>,     // width, height of the low-res picture, squash, sun z
   cam: vec4<f32>,      // centre x, y in the world, cos and sin of the camera turn
   shake: vec4<f32>,    // whole px the picture is knocked aside (x, y)
+  light: vec4<f32>,
+  ground: vec4<f32>,
+  ground2: vec4<f32>,
+  bg: vec4<f32>,
+  world: vec4<f32>,
+  wind: vec4<f32>,     // w: seconds, for the water
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 // per cell: ground top in slices, water surface in slices (0: none)
@@ -76,6 +82,20 @@ fn hash(q: vec2<f32>) -> f32 {
   return fract(sin(dot(q, vec2<f32>(12.9898, 78.233))) * 43758.5453);
 }
 
+// smooth noise 0..1, one lump a unit
+fn vn(q: vec2<f32>) -> f32 {
+  let c = floor(q);
+  let t = q - c;
+  let u = t * t * (3.0 - 2.0 * t);
+  return mix(mix(hash(c), hash(c + vec2<f32>(1.0, 0.0)), u.x), mix(hash(c + vec2<f32>(0.0, 1.0)), hash(c + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
+fn stream_at(w: vec2<f32>) -> bool {
+  let c = vec2<i32>(floor(w / p.x));
+  if (c.x < 0 || c.y < 0 || c.x >= i32(p.z) || c.y >= i32(p.w)) { return false; }
+  return textureLoad(cover_tex, c, 0).w == 1u;
+}
+
 fn oct_encode(v: vec3<f32>) -> vec2<f32> {
   let n = v / (abs(v.x) + abs(v.y) + abs(v.z));
   if (n.z >= 0.0) { return n.xy; }
@@ -132,7 +152,43 @@ fn fs(in: Out) -> Targets {
   let e = clamp(oct_encode(m) * 0.5 + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
   let q = vec2<u32>(e * 254.0 + 0.5) + 1u;
   // a speckle of brighter and darker, as the painted ground has
-  let bias = u32(clamp(128.0 + (hash(floor(at * 0.5)) - 0.5) * 22.0, 1.0, 255.0));
+  var bias_f = 128.0 + (hash(floor(at * 0.5)) - 0.5) * 22.0;
+  // Water moves: long ripples stretched along the flow and carried down it, darker where it is deep, white flecks
+  // of sun riding the current and winking, foam where it meets the bank. A stream runs downhill; a lake drifts.
+  let stream = !water && cover.w == 1u && hs.x - hit < 1.5;
+  if (water || stream) {
+    ramp = cover.z;
+    n = vec3<f32>(0.0, 0.0, 1.0);
+    let w0 = floor(at);
+    let t = g.wind.w;
+    var dir = normalize(vec2<f32>(0.8, 0.45));
+    var speed = 4.0;
+    if (stream) {
+      let r = 9.0;
+      let gd = vec2<f32>(heights(w0 + vec2<f32>(r, 0.0)).x - heights(w0 - vec2<f32>(r, 0.0)).x, heights(w0 + vec2<f32>(0.0, r)).x - heights(w0 - vec2<f32>(0.0, r)).x);
+      if (length(gd) > 0.08) { dir = -normalize(gd); }
+      speed = 20.0;
+    }
+    let u = dot(w0, dir) - t * speed;
+    let v = dot(w0, vec2<f32>(-dir.y, dir.x));
+    let n1 = vn(vec2<f32>(u / 10.0, v / 3.0));
+    let n2 = vn(vec2<f32>(u / 4.0 + 31.0, v / 2.0 - t * 0.6));
+    let nn = n1 * 0.6 + n2 * 0.4;
+    let deep = select(0.2, clamp((hs.y - hs.x) / 7.0, 0.0, 1.0), water);
+    bias_f = 120.0 + (nn - 0.5) * 84.0 - deep * 46.0;
+    let fc = floor(vec2<f32>(u / 3.0, v / 2.0));
+    let fh = hash(fc);
+    if (fh > 0.88 && fract(fh * 37.0 + t * 0.9) < 0.4 && nn > 0.45) { bias_f = 255.0; }
+    var bank = false;
+    if (water) {
+      bank = hs.y - hs.x < 0.2 + 0.7 * n2;
+    } else {
+      let e = 3.0 + 2.0 * n2;
+      bank = !stream_at(w0 + vec2<f32>(e, 0.0)) || !stream_at(w0 - vec2<f32>(e, 0.0)) || !stream_at(w0 + vec2<f32>(0.0, e)) || !stream_at(w0 - vec2<f32>(0.0, e));
+    }
+    if (bank && n1 + n2 * 0.5 > 0.9) { bias_f = 255.0; }
+  }
+  let bias = u32(clamp(bias_f, 1.0, 255.0));
   var out: Targets;
   out.colour = vec4<f32>(textureLoad(ramps_tex, vec2<i32>(2, i32(ramp)), 0).rgb, 1.0);
   out.info = vec4<u32>(u32(hit) + 1u, OBJECT | TERRAIN | 1u, q.x | (q.y << 8u), ramp | (bias << 8u));

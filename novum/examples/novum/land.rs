@@ -46,11 +46,11 @@ const ROCK: [[u8; 3]; 4] = [[50, 40, 58], [94, 78, 86], [146, 124, 116], [200, 1
 const SANDROCK: [[u8; 3]; 4] = [[62, 44, 54], [120, 86, 74], [178, 134, 96], [222, 186, 130]];
 const BARE: [[u8; 3]; 4] = [[66, 56, 62], [118, 104, 96], [164, 150, 128], [206, 194, 164]];
 const MOSS: [[u8; 3]; 4] = [[44, 60, 52], [84, 104, 64], [128, 146, 78], [176, 188, 106]];
-const MEADOW: [[u8; 3]; 4] = [[30, 76, 66], [58, 128, 64], [112, 178, 66], [184, 220, 100]];
+const MEADOW: [[u8; 3]; 4] = [[26, 70, 70], [48, 120, 62], [92, 164, 60], [150, 200, 78]];
 const SCRUB: [[u8; 3]; 4] = [[34, 58, 50], [66, 98, 56], [110, 138, 62], [160, 176, 86]];
 const WOODS: [[u8; 3]; 4] = [[22, 48, 50], [36, 82, 56], [66, 120, 58], [112, 160, 72]];
-const WATER: [[u8; 3]; 4] = [[24, 50, 104], [40, 92, 156], [70, 146, 204], [150, 210, 236]];
-const STREAM: [[u8; 3]; 4] = [[30, 66, 120], [52, 116, 178], [90, 170, 220], [176, 226, 244]];
+const WATER: [[u8; 3]; 4] = [[14, 58, 96], [20, 112, 142], [48, 172, 184], [216, 246, 244]];
+const STREAM: [[u8; 3]; 4] = [[18, 74, 108], [28, 132, 154], [66, 192, 196], [234, 250, 246]];
 
 fn hash(x: i32, y: i32, s: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ s.wrapping_mul(0xcb1a_b31f);
@@ -354,7 +354,7 @@ impl Land {
                     &MEADOW
                 };
                 let wall = if (x / 3 + y / 5) % 2 == 0 { &ROCK } else { &SANDROCK };
-                cover.push([id(top_ramp), id(wall), id(if stream { &STREAM } else { &WATER }), 0]);
+                cover.push([id(top_ramp), id(wall), id(if stream { &STREAM } else { &WATER }), stream as u8]);
             }
         }
         susuki::scene::Terrain { cols: self.w as u32, rows: self.h as u32, cell: self.tile, height, cover }

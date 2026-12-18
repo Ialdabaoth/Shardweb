@@ -223,6 +223,8 @@ pub struct Renderer {
     pub max_size: u32,
     /// Ground with height (Scene::terrain), drawn first in the slices pass.
     terrain: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+    /// The diorama lens (soft.wgsl): the picture drawn `.0` times larger and softened, into `.1`.
+    soft: Option<(u32, wgpu::Texture, wgpu::TextureView, wgpu::RenderPipeline)>,
 }
 
 fn tex_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
@@ -669,6 +671,7 @@ impl Renderer {
             timing,
             max_size,
             terrain: None,
+            soft: None,
         })
     }
 
@@ -780,6 +783,34 @@ impl Renderer {
         let blit = |s: &wgpu::Sampler| bind(&layouts[3], &[tex(0, &picture_view), wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(s) }]);
         let blit_bind = [blit(&samplers[0]), blit(&samplers[1])];
         Targets { size, colour, info, depth, lamps, spread, fx, glow, picture, picture_view, sun, lamps_bind, spread_bind, light_bind, blit_bind }
+    }
+
+    /// Turns the diorama lens on: the finished picture is also drawn `scale` times larger and softened (tilt-shift
+    /// blur toward the top and bottom, bloom), and `read_picture` gives that one. Call again after a resize.
+    pub fn set_soft(&mut self, scale: u32) {
+        let (w, h) = self.targets.size;
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("soft"),
+            size: wgpu::Extent3d { width: w * scale, height: h * scale, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOUR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = tex.create_view(&Default::default());
+        let module = self.device.create_shader_module(wgpu::include_wgsl!("shaders/soft.wgsl"));
+        let pipeline = full_screen(&self.device, "soft", &self.layouts[3], &module, "fs", COLOUR);
+        self.soft = Some((scale, tex, view, pipeline));
+    }
+
+    /// Size of the picture `read_picture` gives: the low-res one, or the softened larger one.
+    pub fn picture_size(&self) -> (u32, u32) {
+        let (w, h) = self.targets.size;
+        let k = self.soft.as_ref().map_or(1, |s| s.0);
+        (w * k, h * k)
     }
 
     /// Size of the low-res picture.
@@ -1046,6 +1077,12 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.ui.2.slice(..));
             pass.draw(0..4, 0..self.ui.4 as u32);
         }
+        if let Some((_, _, view, pipeline)) = &self.soft {
+            let mut pass = colour_pass(&mut encoder, view, &None, 0);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &t.blit_bind[1], &[]);
+            pass.draw(0..3, 0..1);
+        }
         if let (Some((view, smooth)), Some(blit)) = (window, &self.blit) {
             let mut pass = colour_pass(&mut encoder, view, &None, 0);
             pass.set_pipeline(blit);
@@ -1091,7 +1128,8 @@ impl Renderer {
 
     /// The finished low-res picture as RGBA bytes. Blocks.
     pub fn read_picture(&self) -> Vec<u8> {
-        let (w, h) = self.targets.size;
+        let (w, h) = self.picture_size();
+        let texture = self.soft.as_ref().map_or(&self.targets.picture, |s| &s.1);
         let stride = (w * 4).div_ceil(256) * 256;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -1101,7 +1139,7 @@ impl Renderer {
         });
         let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &self.targets.picture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );

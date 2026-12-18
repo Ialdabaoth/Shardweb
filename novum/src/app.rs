@@ -572,7 +572,14 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
     if args.wav.is_some() {
         sound.record();
     }
-    let mut film = args.video.as_ref().map(|path| Film::new(path, (w, h), args.shot_scale.max(1))).transpose()?;
+    // SOFT=k: the diorama lens (render.rs set_soft), the picture k times larger and softened; shots and films are of it
+    let soft = std::env::var("SOFT").ok().and_then(|v| v.parse::<u32>().ok()).filter(|k| *k > 1);
+    if let Some(k) = soft {
+        renderer.set_soft(k.min(6));
+    }
+    let (pw, ph) = renderer.picture_size();
+    let shot_scale = if soft.is_some() { 1 } else { args.shot_scale };
+    let mut film = args.video.as_ref().map(|path| Film::new(path, (pw, ph), shot_scale.max(1))).transpose()?;
     let mut instances: Vec<Instance> = Vec::new();
     let (mut solid, mut effects): (Vec<SpriteInstance>, Vec<SpriteInstance>) = (Vec::new(), Vec::new());
     let (mut build, mut send, mut total, mut seen, mut drawn) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -632,7 +639,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
         renderer.wait();
         let t2 = Instant::now();
         if let (Some(path), true) = (&args.shot, args.shot_frame == Some(n + 1)) {
-            save_shot(path, &renderer.read_picture(), w, h, args.shot_scale)?;
+            save_shot(path, &renderer.read_picture(), pw, ph, shot_scale)?;
             println!("saved {} (frame {})", path.display(), n + 1);
         }
         if let Some(film) = &mut film {
@@ -693,7 +700,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
         println!("GPU passes: this adapter has no timestamp queries");
     }
     if let (Some(path), None) = (&args.shot, args.shot_frame) {
-        save_shot(path, &renderer.read_picture(), w, h, args.shot_scale)?;
+        save_shot(path, &renderer.read_picture(), pw, ph, shot_scale)?;
         println!("saved {}", path.display());
     }
     if let Some(play) = &play {

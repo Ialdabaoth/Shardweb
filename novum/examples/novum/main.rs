@@ -274,6 +274,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
+        "meadow" => meadow(assets, args),
         "shard" => shard_view(assets, args),
         "timelapse" => timelapse(assets, args),
         other => Err(format!("unknown scene {other}: there are square, fight-test and lightlab")),
@@ -1671,6 +1672,272 @@ fn bug_meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     setup.play = Some(Box::new(walk));
     setup.scale = 3.0;
     Ok(setup)
+}
+
+/// Everything together (Heph 2026-12-18: "a flowery meadow with bugs and trees, lit and softened, with our monk
+/// wandering around in it ... make sure the environment reacts to her - grass bends, butterflies flutter"): the
+/// shard's meadow by the water, thick with flowers, the Monk strolling from flower to flower and down to the bank,
+/// stopping to stand in her idle; her braids and sashes are chains; grass and flowers lean away from her and bugs
+/// scatter and come back. Film with SOFT=3 for the diorama lens.
+fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
+    use susuki::scene::{Motion, Object, Wind};
+    let mut setup = shard_view(assets, args)?;
+    let land: &'static land::Land = Box::leak(Box::new(land::Land::load(&std::env::var("SHARD").unwrap_or_else(|_| "out/shard-7.bin".into()))?));
+    let spacing = app::tilted(setup.tilt).1;
+    let scene = &mut setup.scene;
+    let world = scene.world;
+    if let Some(d) = assets.def("swordsman-idle") {
+        scene.objects.retain(|o| o.def != d);
+    }
+    let dry = |x: f32, y: f32| land.top(x, y) > 0.0 && land.water(x, y).is_none() && !land.stream(x, y);
+    let mut water = Vec::new();
+    let mut y = 2.0;
+    while y < world[1] {
+        let mut x = 2.0;
+        while x < world[0] {
+            if land.water(x, y).is_some() || land.top(x, y) > 0.0 && land.stream(x, y) {
+                water.push([x, y]);
+            }
+            x += 4.0;
+        }
+        y += 4.0;
+    }
+    // the middle: open ground with water close by, few trees on it
+    let tree_defs: Vec<usize> = ecology::TREES.iter().filter_map(|t| assets.def(t.id)).collect();
+    let trees: Vec<[f32; 2]> = scene.objects.iter().filter(|o| tree_defs.contains(&o.def)).map(|o| o.pos).collect();
+    let centre = std::env::var("MEADOW_AT").ok().and_then(|v| {
+        let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        (p.len() == 2).then(|| [p[0], p[1]])
+    }).unwrap_or_else(|| {
+        let mut best = (f32::MIN, [world[0] * 0.5, world[1] * 0.5]);
+        let mut y = 60.0;
+        while y < world[1] - 60.0 {
+            let mut x = 60.0;
+            while x < world[0] - 60.0 {
+                let within = |list: &Vec<[f32; 2]>, r: f32| list.iter().filter(|p| (p[0] - x).powi(2) + (p[1] - y).powi(2) < r * r).count() as f32;
+                let (w, t, t_far) = (within(&water, 55.0), within(&trees, 40.0), within(&trees, 90.0));
+                let mut open = 0.0;
+                for k in 0..24 {
+                    let a = k as f32 * 0.2618;
+                    for r in [20.0f32, 40.0, 60.0] {
+                        open += dry(x + r * a.cos(), y + r * a.sin()) as u8 as f32;
+                    }
+                }
+                let mut void = 0.0;
+                for k in 0..24 {
+                    let a = k as f32 * 0.2618;
+                    for r in [70.0f32, 130.0, 190.0] {
+                        void += (land.top(x + r * a.cos(), y + r * a.sin()) <= 0.0) as u8 as f32;
+                    }
+                }
+                let w_near = within(&water, 38.0);
+                let score = open + w_near.min(45.0) * 1.2 + (w * 0.3).min(20.0) - (w - 110.0).max(0.0) * 0.4 - t * 4.0 + t_far.min(6.0) * 3.0 - void * 12.0;
+                if score > best.0 && dry(x, y) {
+                    best = (score, [x, y]);
+                }
+                x += 10.0;
+            }
+            y += 10.0;
+        }
+        best.1
+    });
+    let rnd = |n: u32, salt: u32| -> f32 {
+        let mut h = n.wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        (h & 0xFFFF) as f32 / 65536.0
+    };
+    // open the meadow up: most of the small growth near the middle goes, so the ground shows and what is left
+    // reads as clusters (the eye needs rest between them)
+    {
+        let defs = &assets.defs;
+        scene.objects.retain(|o| {
+            let def = &defs[o.def];
+            let d = ((o.pos[0] - centre[0]).powi(2) + (o.pos[1] - centre[1]).powi(2)).sqrt();
+            let small = def.top < 20 && !def.id.starts_with("shard-");
+            // kept in drifts: a slow noise decides where growth stays thick
+            let drift = ((o.pos[0] * 0.045).sin() + (o.pos[1] * 0.052 + 1.3).sin() + ((o.pos[0] + o.pos[1]) * 0.031).sin()) / 3.0;
+            let keep = if drift > 0.25 { 0.75 } else { 0.16 };
+            !small || d > 170.0 || rnd((o.pos[0] * 7.0) as u32 ^ ((o.pos[1] * 13.0) as u32) << 12, 21) < keep
+        });
+    }
+    // flowers round the middle: patches of one kind and colour, as they seed
+    let mut flowers: Vec<[f32; 2]> = Vec::new();
+    let kinds = ["flowers", "grown-daisy", "grown-lupine", "flowers", "grown-sunflower", "flowers"];
+    for patch in 0..15u32 {
+        let (a, r) = (rnd(patch, 1) * 6.283, 12.0 + 95.0 * rnd(patch, 2).sqrt());
+        let mid = [centre[0] + r * a.cos(), centre[1] + r * a.sin()];
+        let id = kinds[patch as usize % kinds.len()];
+        let Some(def) = assets.def(id) else { continue };
+        let paint = if id == "flowers" { patch as usize / 2 % 3 } else { 0 };
+        let count = if id == "grown-sunflower" { 3 } else { 10 + (rnd(patch, 3) * 9.0) as u32 };
+        for k in 0..count {
+            let (a, r) = (rnd(patch * 97 + k, 4) * 6.283, 11.0 * rnd(patch * 97 + k, 5).sqrt());
+            let p = [mid[0] + r * a.cos(), mid[1] + r * a.sin()];
+            if !dry(p[0], p[1]) || trees.iter().any(|t| (t[0] - p[0]).powi(2) + (t[1] - p[1]).powi(2) < 36.0) {
+                continue;
+            }
+            scene.objects.push(Object { tall: seeded_tall(p), def, paint, pos: p, turn: rnd(patch * 97 + k, 6) * 6.283, alt: land.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: Some(0.8), flash: 0.0, solid: None, scale: 1.0 });
+            flowers.push(p);
+        }
+    }
+    // everything small that grows near her leans in the wind and away from her
+    for o in scene.objects.iter_mut() {
+        let def = &assets.defs[o.def];
+        if o.sway.is_none() && def.top < 20 && !tree_defs.contains(&o.def) && !def.id.starts_with("shard-") {
+            o.sway = Some(def.sway.max(0.7));
+        }
+    }
+    scene.wind = Wind { dir: [1.0, 0.3], strength: 0.16, gust_len: 150.0, gust_speed: 45.0 };
+    let near = |list: &Vec<[f32; 2]>, r: f32| -> Vec<[f32; 2]> { list.iter().copied().filter(|p| (p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2) < r * r).collect() };
+    let (fl, wa) = (near(&flowers, 90.0), near(&water, 100.0));
+    if let Some(w) = wa.iter().min_by(|a, b| ((a[0] - centre[0]).powi(2) + (a[1] - centre[1]).powi(2)).total_cmp(&((b[0] - centre[0]).powi(2) + (b[1] - centre[1]).powi(2)))) {
+        println!("nearest water {w:?}: lake {:?} stream {}", land.water(w[0], w[1]), land.stream(w[0], w[1]));
+    }
+    println!("meadow at {centre:?}: {} flowers, {} water spots near", fl.len(), wa.len());
+    let bugs = insects::Insects::new(assets, &mut scene.objects, fl.clone(), wa.clone(), centre, [16, 18, 0, if wa.is_empty() { 0 } else { 6 }], spacing);
+    // the Monk: her walk and her idle (one of them parked out of sight), and her four chains
+    let mut put = |id: &str| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        scene.objects.push(Object { tall: 1.0, def, paint: 0, pos: centre, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(scene.objects.len() - 1)
+    };
+    let (walk, idle) = (put("person-monk-walk")?, put("person-monk-idle")?);
+    let mut strands = Vec::new();
+    for s in 0..4 {
+        let braid = s < 2;
+        let sizes: &[f32] = if braid { &people::BRAID } else { &people::SASH };
+        let mut links = Vec::new();
+        for k in 0..sizes.len() {
+            links.push(put(&format!("person-monk-{}-{k}", if braid { "braid" } else { "sash" }))?);
+        }
+        strands.push(Strand::new(links, sizes, people::LINK_GAP, if braid { 4.6 } else { 4.2 }, if braid { 24.0 } else { 13.0 }));
+    }
+    let walk_roots: Vec<[[f32; 3]; 4]> = (0..8).map(|k| people::monk_roots(&people::gait(k, &people::GRACE))).collect();
+    let idle_roots: Vec<[[f32; 3]; 4]> = (0..people::stance_frames("monk")).map(|k| people::monk_roots(&people::Pose { tail: false, ..people::stance("monk", k) })).collect();
+    // her round: flowers near and far, the bank, back again; only ways that stay on dry ground
+    let mut stops = vec![centre];
+    let mut want: Vec<[f32; 2]> = Vec::new();
+    for k in 0..40u32 {
+        let (a, r) = (rnd(k, 11) * 6.283, 18.0 + 50.0 * rnd(k, 12));
+        want.push([centre[0] + r * a.cos(), centre[1] + r * a.sin()]);
+    }
+    let clear = |a: [f32; 2], b: [f32; 2]| (0..=20).all(|i| {
+        let t = i as f32 / 20.0;
+        dry(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+    });
+    for w in want {
+        let last = *stops.last().unwrap();
+        let d = ((w[0] - last[0]).powi(2) + (w[1] - last[1]).powi(2)).sqrt();
+        if d > 28.0 && clear(last, w) && stops.len() < 7 {
+            stops.push(w);
+        }
+    }
+    if stops.len() < 2 {
+        stops.push([centre[0] + 20.0, centre[1]]);
+    }
+    scene.focus = centre;
+    let night = scene.day.is_some_and(|d| !(0.24..0.72).contains(&d));
+    setup.play = Some(Box::new(Meadow { land, bugs, walk, idle, strands, walk_roots, idle_roots, stops, leg: 0, pos: centre, turn: 0.0, rest: 2.0, t: 0.0, spacing, night, look: centre }));
+    setup.scale = 3.0;
+    Ok(setup)
+}
+
+struct Meadow {
+    land: &'static land::Land,
+    bugs: insects::Insects,
+    walk: usize,
+    idle: usize,
+    strands: Vec<Strand>,
+    walk_roots: Vec<[[f32; 3]; 4]>,
+    idle_roots: Vec<[[f32; 3]; 4]>,
+    stops: Vec<[f32; 2]>,
+    leg: usize,
+    pos: [f32; 2],
+    turn: f32,
+    /// Seconds left standing at a stop.
+    rest: f32,
+    t: f32,
+    spacing: f32,
+    night: bool,
+    /// Where the camera looks: it follows her a little behind, so the picture drifts, never jerks.
+    look: [f32; 2],
+}
+
+impl Play for Meadow {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        const SPEED: f32 = 15.0;
+        self.t += dt;
+        let walking = self.rest <= 0.0;
+        if walking {
+            let to = self.stops[(self.leg + 1) % self.stops.len()];
+            let d = [to[0] - self.pos[0], to[1] - self.pos[1]];
+            let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            if len <= SPEED * dt {
+                self.pos = to;
+                self.leg = (self.leg + 1) % self.stops.len();
+                self.rest = 3.0;
+            } else {
+                self.pos = [self.pos[0] + d[0] / len * SPEED * dt, self.pos[1] + d[1] / len * SPEED * dt];
+                // she turns into her way over a few steps
+                let want = susuki::scene::facing(d);
+                let mut by = want - self.turn;
+                while by > std::f32::consts::PI { by -= std::f32::consts::TAU; }
+                while by < -std::f32::consts::PI { by += std::f32::consts::TAU; }
+                self.turn += by * (dt * 5.0).min(1.0);
+            }
+        } else {
+            self.rest -= dt;
+            // standing, she turns to face the camera's side
+            let mut by = 0.0 - self.turn;
+            while by > std::f32::consts::PI { by -= std::f32::consts::TAU; }
+            while by < -std::f32::consts::PI { by += std::f32::consts::TAU; }
+            self.turn += by * (dt * 2.5).min(1.0);
+        }
+        // a little above the ground the terrain draws between its cells, so her feet are not sunk in it
+        let alt = self.land.stand(self.pos[0], self.pos[1]) + 1.5;
+        let (shown, hidden) = if walking { (self.walk, self.idle) } else { (self.idle, self.walk) };
+        scene.objects[hidden].pos = AWAY;
+        let o = &mut scene.objects[shown];
+        o.pos = self.pos;
+        o.turn = self.turn;
+        o.alt = alt * self.spacing;
+        let roots = if walking { &self.walk_roots } else { &self.idle_roots };
+        let f = self.t * if walking { 8.0 } else { people::STANCE_FPS as f32 };
+        let (k, u) = (f.floor() as usize % roots.len(), f.fract());
+        let next = (k + 1) % roots.len();
+        let (sn, cs) = self.turn.sin_cos();
+        for (s, strand) in self.strands.iter_mut().enumerate() {
+            let (a, b) = (roots[k][s], roots[next][s]);
+            let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+            let root = [self.pos[0] + r[0] * cs - r[1] * sn, self.pos[1] + r[0] * sn + r[1] * cs, r[2] + alt];
+            strand.step(scene, root, self.pos, self.turn, self.spacing, dt);
+        }
+        // the grass and flowers part round her feet
+        scene.pushers.clear();
+        scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 15.0, strength: 0.9 });
+        let l = self.land;
+        let ground = |x: f32, y: f32| l.stand(x, y);
+        self.bugs.update(scene, &[self.pos], &ground, self.night, dt);
+        let ease = (dt * 1.6).min(1.0);
+        self.look = [self.look[0] + (self.pos[0] - self.look[0]) * ease, self.look[1] + (self.pos[1] - self.look[1]) * ease];
+        scene.focus = [self.look[0], self.look[1] - alt * self.spacing / 0.75];
+    }
+    fn done(&self) -> bool {
+        self.t > 60.0
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("the monk wandered the meadow for {:.1} s, {} stops", self.t, self.stops.len());
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        let alt = self.land.stand(self.pos[0], self.pos[1]);
+        [self.look[0], self.look[1] - alt * self.spacing / 0.75]
+    }
 }
 
 struct BugWalk {

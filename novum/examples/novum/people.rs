@@ -995,16 +995,21 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     if look.tool == Tool::Tower {
         // the tower shield on the left arm: a tall curved board, a boss and bands of trim
         // (Heph 2026-12-18: "make her shield huge, like, tower shield size": from her ankles to her chin)
-        let c = add(lhand, [-1.2, 2.3, 0.0]);
-        p.push(ell(add(c, [0.0, 0.8, 1.0]), [1.5, 0.7, 1.5], Mat::Bronze));
-        for dz in [-9.4f32, 9.4] {
-            p.push(boxy(add(c, [0.0, 0.1, dz]), [4.9, 0.8, 0.6], 0.2, Mat::Bronze));
+        let c = add(lhand, [-1.2, 3.0, 0.0]);
+        // a slab, not a sheet (Heph: "too flat"): thick board, heavier rim standing proud of it, a fat boss,
+        // and the two edges swept back so it reads as curved round her
+        p.push(ell(add(c, [0.0, 1.7, 1.0]), [1.9, 1.1, 1.9], Mat::Bronze));
+        for dz in [-9.3f32, 9.3] {
+            p.push(boxy(add(c, [0.0, 0.2, dz]), [5.3, 1.8, 0.8], 0.3, Mat::Bronze));
         }
-        for dx in [-4.5f32, 4.5] {
-            p.push(boxy(add(c, [dx, 0.1, 0.0]), [0.5, 0.8, 9.6], 0.2, Mat::Bronze));
+        for dx in [-4.7f32, 4.7] {
+            p.push(boxy(add(c, [dx, -0.5, 0.0]), [0.7, 1.9, 9.6], 0.3, Mat::Bronze));
         }
-        p.push(boxy(add(c, [0.0, 0.3, 1.0]), [0.5, 0.5, 6.0], 0.2, Mat::Bronze));
-        p.push(boxy(c, [4.7, 0.6, 10.0], 0.5, Mat::Iron));
+        p.push(boxy(add(c, [0.0, 1.0, 1.0]), [0.6, 0.8, 6.4], 0.2, Mat::Bronze));
+        p.push(boxy(c, [3.2, 1.4, 10.0], 0.6, Mat::Iron));
+        for dx in [-3.6f32, 3.6] {
+            p.push(boxy(add(c, [dx, -0.6, 0.0]), [1.5, 1.4, 10.0], 0.6, Mat::Iron));
+        }
     }
     p.push(ell(lhand, mul([1.6, 1.6, 1.55], 1.0 + 0.25 * build.bold), if gloved { Mat::Gloves } else { Mat::Skin }));
     tag!(LOWER_L);
@@ -1504,7 +1509,7 @@ pub fn stance(who: &str, k: usize) -> Pose {
     // sinks and rises on them (`grounded` keeps the feet down), the chest follows a beat late, the arms and head
     // later still. `amp` is how much of it a character shows; `wide` how far apart the feet are planted.
     let (wide, base, amp): (f32, f32, f32) = match who {
-        "red-mage" => (0.62, 0.42, 0.45),
+        "red-mage" => (0.9, 0.66, 0.45),
         "sage" => (0.14, 0.06, 0.3),
         "white-mage" => (0.12, 0.05, 0.35),
         "black-mage" => (0.3, 0.2, 0.8),
@@ -1548,12 +1553,14 @@ pub fn stance(who: &str, k: usize) -> Pose {
         "red-mage" => {
             // defensive without hiding (Heph): the great board stood out at her left front, a shoulder behind
             // it, her head and her sword side clear of it; she looks over its rim
-            p.turn[PELVIS] = [0.0, 0.0, -0.3];
-            plus(&mut p, HEAD, [-0.1, 0.0, 0.25]);
-            p.turn[UPPER_L] = [0.3, -0.5, 0.0];
-            p.turn[LOWER_L] = [-0.3, 0.5, 0.0];
-            p.turn[UPPER_R] = [-0.4, 0.55, 0.0];
-            p.turn[LOWER_R] = [0.7, 0.0, 0.0];
+            // squat and broad (Heph: "too tall/skinny"): feet far apart, knees deep, both elbows well out
+            p.turn[PELVIS] = [0.0, 0.0, -0.15];
+            plus(&mut p, HEAD, [-0.1, 0.0, 0.15]);
+            plus(&mut p, TORSO, [-0.12, 0.0, 0.0]);
+            p.turn[UPPER_L] = [0.3, -0.85, 0.0];
+            p.turn[LOWER_L] = [-0.3, 0.85, 0.0];
+            p.turn[UPPER_R] = [-0.3, 0.95, 0.0];
+            p.turn[LOWER_R] = [0.7, -0.2, 0.0];
         }
         // watchful: upright and still, a hand at his chin; the head sweeps wide from side to side, tilting
         "sage" => {
@@ -2089,6 +2096,8 @@ pub struct Bearing {
 
 /// Sass: a slow, proud, cross-stepping strut, hips rolling, chin up, the free hand on her hip, a smirk.
 pub const SASSY: Bearing = Bearing { sway: 0.24, lean: 0.12, chin: 0.12, stride: 0.42, knee: 0.7, bounce: 0.5, tiptoe: 0.0, cross: 0.12, arms: 0.3, hip_hand: true, clutch: false, mood: Mood::Smirk };
+/// Graceful (the Monk wandering): long light steps on the toes down one line, hips and arms swinging loosely.
+pub const GRACE: Bearing = Bearing { sway: 0.14, lean: 0.06, chin: 0.06, stride: 0.58, knee: 0.75, bounce: 0.8, tiptoe: 0.4, cross: 0.14, arms: 0.55, hip_hand: false, clutch: false, mood: Mood::Open };
 /// Timid: quick little steps on tiptoe, hunched over the tool hugged to the chest, head down, eyes shut.
 pub const TIMID: Bearing = Bearing { sway: 0.0, lean: -0.22, chin: -0.18, stride: 0.3, knee: 1.1, bounce: 1.0, tiptoe: 0.55, cross: 0.0, arms: 0.0, hip_hand: false, clutch: true, mood: Mood::Shut };
 

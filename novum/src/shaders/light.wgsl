@@ -481,8 +481,8 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
     let cloud = floor(clamp((cn - 0.52) * 6.0, 0.0, 1.0) * 3.0 + speck * 0.8) / 3.0 * day;
     out = out * mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.84, 0.95), cloud * 0.8);
     sunk = sunk * (1.0 - cloud * 0.8);
-    let warm = vec3<f32>(1.1, 1.0, 0.82);
-    let cool = vec3<f32>(0.8, 0.86, 1.12);
+    let warm = vec3<f32>(1.1, 1.02, 0.84);
+    let cool = vec3<f32>(0.68, 0.76, 1.18);
     // a figure's own shade side keeps half the coolness, so faces and skin stay warm and alive
     let chill = select(1.0, 0.5, object);
     out = out * mix(vec3<f32>(1.0), mix(mix(vec3<f32>(1.0), cool, chill), warm, sunk), g.mood.y * day);
@@ -515,10 +515,11 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
     // a soft filmic curve: the middle tones deeper, the brightest held back from glare, the greens a touch less
     // acid (pulled toward their own warm ochre)
     let t = clamp(out / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    var c = t * t * (3.0 - 2.0 * t) * 0.35 + pow(t, vec3<f32>(1.18)) * 0.65;
+    // (Heph 2026-12-18, the diorama look: highlights must reach near white, colour stays rich in the shade)
+    var c = t * t * (3.0 - 2.0 * t) * 0.3 + pow(t, vec3<f32>(1.04)) * 0.78;
     let luma = dot(c, vec3<f32>(0.3, 0.59, 0.11));
     let acid = clamp((c.g - max(c.r, c.b)) * 2.0, 0.0, 1.0) * sunk;
-    c = mix(c, vec3<f32>(luma * 1.08, luma * 1.02, luma * 0.7), acid * 0.25 * g.mood.y);
+    c = mix(c, vec3<f32>(luma * 1.08, luma * 1.02, luma * 0.7), acid * 0.1 * g.mood.y);
     // depth haze: low ground (valleys, shores, cave floors seen from above) a touch paler and cooler
     let haze = select(clamp(1.0 - h / 48.0, 0.0, 1.0) * 0.1 * g.mood.y * day, 0.0, object && (me.g & TERRAIN) == 0u);
     c = mix(c, vec3<f32>(0.62, 0.7, 0.82), haze);

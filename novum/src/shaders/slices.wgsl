@@ -213,7 +213,7 @@ fn vs(@builtin(vertex_index) vi: u32, in: Instance) -> Varying {
     // what stands where a pusher stands is a body itself (a fighter drawn as a stack): bodies are never seen through
     for (var i = 0; i < count; i++) {
       let off = g.pushers[i].xy - in.anchor;
-      if (dot(off, off) < 4.0) { hides = 0u; }
+      if (dot(off, off) < 200.0) { hides = 0u; }
     }
   }
   let corner = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u));
