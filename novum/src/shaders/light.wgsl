@@ -28,6 +28,7 @@ struct Globals {
   water: vec4<f32>,       // a stream: the y it runs along, its swing, the length of a swing, half its width (0: none)
   weather: vec4<f32>,     // rain 0..1, fog 0..1, dither pattern 0 noise / 2 coarse / 4 fine, steps in a light
   sight: vec4<f32>,       // Scene::sight: cell size in world px, 1 when on, knee height of stub walls in slices
+  mood: vec4<f32>,        // on, warmth 0..1, contact shadow 0..1, ambient left in shade
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var colour_tex: texture_2d<f32>;
@@ -395,11 +396,14 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
   var outline = false;
 
   let shaded = lit && !lamp && sun_shadow(p, f32(me.r));
+  // how much of the sun this pixel has, 0..1 (for the mood's warm light and cool shade)
+  var sunk = select(1.0, 0.0, shaded);
   if (object) {
     if (lit && !lamp && normal) {
       var amount = lit_amount(normal_of(me4.b), vec3<f32>(g.light.xy, g.view.w), me4.a);
       // in shadow only the sky's light is left: as a face turned away from the sun
-      if (shaded) { amount = min(amount, 0.36 + (f32(me4.a >> 8u) - 128.0) / 254.0); }
+      if (shaded) { amount = min(amount, g.mood.w + (f32(me4.a >> 8u) - 128.0) / 254.0); }
+      sunk = select(clamp((amount - 0.25) / 0.55, 0.0, 1.0), 0.0, shaded);
       colour = in_ramp(me4.a, amount, colour);
     } else if (lit && !lamp) {
       let k = i32(me.g & 3u);
@@ -422,6 +426,7 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
       if (ly > 0.2 && height_at(p + vec2<i32>(0, 3 * k)) > h + k) { f *= 1.0 - 0.3 * ly; }         // or from one in front
       f *= 0.92;
       if (shaded) { f *= 0.72; }
+      sunk = select(0.7, 0.0, shaded);
       colour = px(colour * f * vec3<f32>(0.95, 1.0, 1.06));
     }
   } else if (g.light.z > 0.5) {
@@ -439,7 +444,7 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
 
   var out = ground;
   // flat ground in shadow: a cool, darker tone of itself
-  if (shaded && !object) { out = px(ground * vec3<f32>(0.74, 0.78, 0.88)); }
+  if (shaded && !object) { out = px(ground * select(vec3<f32>(0.74, 0.78, 0.88), vec3<f32>(0.62, 0.68, 0.9), g.mood.x > 0.5)); }
   if (object) {
     out = colour;
     if (m >= 3.0 && !lamp) { out = px(colour + acc); }
@@ -463,6 +468,40 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
     out = px(acc / m * 255.0) * a + ground * (1.0 - a);
   } else if ((me.g & SHADOW) != 0u) {
     out = ground * (1.0 - 120.0 / 255.0);
+  }
+  // Mood: the sun warm, the shade cool (a painter's split), and contact shadows where things meet: a pixel with
+  // near neighbours standing a little above it (a foot on the ground, a trunk's base, a fold) is darker and cooler.
+  if (g.mood.x > 0.5 && lit && !lamp && m < 3.0) {
+    let day = clamp(g.view.w * 2.5, 0.0, 1.0);
+    let warm = vec3<f32>(1.1, 1.0, 0.82);
+    let cool = vec3<f32>(0.8, 0.86, 1.12);
+    out = out * mix(vec3<f32>(1.0), mix(cool, warm, sunk), g.mood.y * day);
+    let h = f32(me.r);
+    var occ = 0.0;
+    for (var i = 0; i < 8; i++) {
+      let a = f32(i) * 0.785398;
+      for (var r = 2; r <= 6; r += 4) {
+        let q = p + vec2<i32>(vec2<f32>(cos(a), sin(a)) * f32(r));
+        let rise = f32(height_at(q)) - h;
+        // what the tilt alone raises a neighbour above (a wall's upper pixel) does not count
+        let slope = max(-sin(a), 0.0) * f32(r) * 1.6 + 1.0;
+        let over = rise - slope;
+        if (over > 0.0 && over < 16.0) { occ += min(over / 4.0, 1.0) * (1.0 - over / 16.0); }
+      }
+    }
+    occ = min(occ / 8.0, 1.0);
+    out = out * mix(vec3<f32>(1.0), vec3<f32>(0.55, 0.6, 0.78), occ * g.mood.z);
+    // a soft filmic curve: the middle tones deeper, the brightest held back from glare, the greens a touch less
+    // acid (pulled toward their own warm ochre)
+    let t = clamp(out / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    var c = t * t * (3.0 - 2.0 * t) * 0.35 + pow(t, vec3<f32>(1.18)) * 0.65;
+    let luma = dot(c, vec3<f32>(0.3, 0.59, 0.11));
+    let acid = clamp((c.g - max(c.r, c.b)) * 2.0, 0.0, 1.0) * sunk;
+    c = mix(c, vec3<f32>(luma * 1.08, luma * 1.02, luma * 0.7), acid * 0.25 * g.mood.y);
+    // a faint vignette: the eye drawn in
+    let uv = pos.xy / g.view.xy - 0.5;
+    c = c * (1.0 - 0.28 * g.mood.y * dot(uv, uv));
+    out = px(c * 255.0);
   }
   // The time of day colours everything but the lamps. Near a light the pixel goes back toward what it was before
   // that, tinted by the light: by night a lantern stands in a pool of its own daylight, and whoever walks into it

@@ -397,6 +397,19 @@ pub fn keep_in(center: [f32; 2], view: [f32; 2], angle: f32, squash: f32, world:
 /// How high, in slices, a wall between the player and the camera is left standing (see `Scene::sight`).
 pub const SIGHT_KNEE: f32 = 8.0;
 
+/// The light's mood (warm sun, cool shade, contact shadows, ambient in shade): on unless MOOD=0; MOOD=w,ao,amb tunes it.
+fn mood() -> [f32; 4] {
+    match std::env::var("MOOD").ok().as_deref() {
+        Some("0") => [0.0, 0.0, 0.0, 0.36],
+        Some(v) => {
+            let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            [1.0, *p.first().unwrap_or(&MOOD[1]), *p.get(1).unwrap_or(&MOOD[2]), *p.get(2).unwrap_or(&MOOD[3])]
+        }
+        None => MOOD,
+    }
+}
+const MOOD: [f32; 4] = [1.0, 0.8, 0.7, 0.26];
+
 impl Globals {
     /// OUTLINE=sel: the outline in a deep shade of the object's own colour (sel-out) instead of near black.
     pub fn with_outline(mut self, how: Option<&str>) -> Globals {
@@ -465,6 +478,7 @@ pub fn globals(assets: &Assets, scene: &Scene, cam: &Camera, lit: bool, outline:
         pushers,
         blink,
         sight: scene.sight.as_ref().map_or([1.0, 0.0, 0.0, 0.0], |s| [s.cell.max(0.01), 1.0, SIGHT_KNEE, s.fade.clamp(0.0, 1.0)]),
+        mood: mood(),
     }
 }
 

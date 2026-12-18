@@ -130,6 +130,8 @@ pub struct Globals {
     /// Sight (`Scene::sight`): cell size in world px, 1 when on, knee: the height in slices a wall left as a stub
     /// is drawn to, and how much of what it leaves out is still drawn (fading out).
     pub sight: [f32; 4],
+    /// Mood: on (1), warmth of sun and coolness of shade 0..1, contact shadow strength 0..1, ambient left in shade.
+    pub mood: [f32; 4],
 }
 
 /// The passes `Renderer::pass_times` reports, in order.
