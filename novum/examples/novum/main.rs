@@ -265,6 +265,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "peoplewalk" => people_walk(assets),
         "bearings" => bearings(assets),
         "sizes" => size_ladder(assets),
+        "swing" => swing_show(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -368,6 +369,22 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     let spacing = app::tilted(40.0).1;
     let chain = Chain::new(locks, people::LOCK_GAP);
     Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0, chain, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// The Smith's hammer swing, from four sides at once (SWING_ID picks another object).
+fn swing_show(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let id = std::env::var("SWING_ID").unwrap_or_else(|_| "person-smith-mid-swing".into());
+    let def = assets.def(&id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+    let mut objects = Vec::new();
+    for (k, turn) in [0.0f32, 0.785, 1.571, 3.142].iter().enumerate() {
+        objects.push(Object { tall: 1.0, def, paint: 0, pos: [34.0 + k as f32 * 48.0, 70.0], turn: *turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+    }
+    let mut scene = Scene::new(objects, [212.0, 110.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(0.45);
+    scene.lights.push(Light { pos: [106.0, 60.0], radius: 80.0, colour: [1.0, 0.75, 0.5], strength: 0.5 });
+    scene.focus = [106.0, 50.0];
+    Ok(Setup { scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
 }
 
 /// The size ladder (Heph 2026-12-18): tiny 16, small 32, medium 48, large 64, huge 96, giant 128 px tall, stood in

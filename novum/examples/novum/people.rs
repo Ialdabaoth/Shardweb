@@ -778,6 +778,82 @@ pub fn ready(k: usize) -> Pose {
     p
 }
 
+fn blend(a: &Pose, b: &Pose, t: f32) -> Pose {
+    let mut p = *a;
+    for i in 0..BONES {
+        for j in 0..3 {
+            p.turn[i][j] = a.turn[i][j] + (b.turn[i][j] - a.turn[i][j]) * t;
+        }
+    }
+    for j in 0..3 {
+        p.shift[j] = a.shift[j] + (b.shift[j] - a.shift[j]) * t;
+    }
+    p
+}
+
+/// The hammer swing, frame `k` of 10 (the kata template: anticipation, a fast strike, a held impact, recovery):
+/// from the ready stance she sinks and coils back, rises with the hammer overhead, brings it down in front in one
+/// frame, holds the crouch on the blow, and comes back up.
+pub fn swing(k: usize) -> Pose {
+    let rest = ready(0);
+    // coiled: sunk on the back leg, chest turned away, the hammer hanging far behind
+    let mut coil = rest;
+    coil.shift = [0.0, -0.6, -1.5];
+    coil.turn[TORSO] = [0.22, 0.1, 0.7];
+    coil.turn[HEAD] = [0.0, -0.1, -0.8];
+    coil.turn[UPPER_R] = [-0.9, 0.5, 0.0];
+    coil.turn[LOWER_R] = [1.9, 0.0, 0.0];
+    coil.turn[TOOL] = [3.0, 0.0, 0.0];
+    coil.turn[UPPER_L] = [1.3, -0.3, 0.0];
+    coil.turn[LOWER_L] = [0.4, 0.0, 0.0];
+    // the top: up on her toes, the arm straight up, the hammer overhead
+    let mut top = rest;
+    top.shift = [0.0, 0.3, 0.9];
+    top.turn[TORSO] = [0.12, 0.0, 0.2];
+    top.turn[HEAD] = [0.15, 0.0, -0.3];
+    top.turn[UPPER_R] = [2.7, 0.15, 0.0];
+    top.turn[LOWER_R] = [0.25, 0.0, 0.0];
+    top.turn[TOOL] = [0.3, 0.0, 0.0];
+    top.turn[UPPER_L] = [0.5, -0.5, 0.0];
+    for (t, s, f) in [(THIGH_R, SHIN_R, FOOT_R), (THIGH_L, SHIN_L, FOOT_L)] {
+        top.turn[t][0] = 0.1;
+        top.turn[s][0] = -0.15;
+        top.turn[f][0] = -0.35;
+    }
+    // the blow: folded forward over bent knees, the arm down in front, the hammer's head on the ground
+    let mut blow = rest;
+    blow.shift = [0.0, 0.8, -2.4];
+    blow.turn[PELVIS] = [0.0, 0.0, -0.1];
+    blow.turn[TORSO] = [-0.55, 0.0, -0.35];
+    blow.turn[HEAD] = [0.3, 0.0, 0.3];
+    blow.turn[UPPER_R] = [1.25, -0.2, 0.0];
+    blow.turn[LOWER_R] = [0.15, 0.0, 0.0];
+    blow.turn[TOOL] = [-0.35, 0.0, 0.0];
+    blow.turn[UPPER_L] = [-0.9, -0.5, 0.0];
+    blow.turn[LOWER_L] = [0.6, 0.0, 0.0];
+    for (t, s, f, w) in [(THIGH_R, SHIN_R, FOOT_R, 1.0f32), (THIGH_L, SHIN_L, FOOT_L, -1.0)] {
+        blow.turn[t] = [0.95, 0.6 * w, 0.0];
+        blow.turn[s] = [-1.5, -0.3 * w, 0.0];
+        blow.turn[f] = [0.55, -0.3 * w, 0.5 * w];
+    }
+    // the blow pressed a little deeper (the held frame), then back
+    let mut press = blow;
+    press.shift[2] -= 0.5;
+    press.turn[TORSO][0] -= 0.08;
+    match k % 10 {
+        0 => rest,
+        1 => blend(&rest, &coil, 0.7),
+        2 => coil,
+        3 => blend(&coil, &top, 0.35),
+        4 => top,
+        5 => blow,
+        6 => press,
+        7 => blow,
+        8 => blend(&blow, &rest, 0.55),
+        _ => blend(&blow, &rest, 0.9),
+    }
+}
+
 /// A bearing: how someone carries themselves. The same walk cycle, shaped by these, makes a different person
 /// (Heph 2026-12-18: "heart": a smith with sass and a swing in her hip; a white mage who timidly grips her staff
 /// and runs on her tiptoes with her eyes closed).

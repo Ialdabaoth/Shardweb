@@ -184,6 +184,7 @@ fn main() {
     person("smith-mid-ready", &(0..6).map(|k| mid(&people::ready(k))).collect::<Vec<_>>(), 9, &glow, &mut out);
     person("smith-ready", &(0..6).map(|k| people::grounded(&people::smith(&people::ready(k)), 30, 30, 36).0).collect::<Vec<_>>(), 9, &glow, &mut out);
     person("smith-tall-ready", &(0..6).map(|k| people::grounded(&people::smith_as(&people::ready(k), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 9, &glow, &mut out);
+    person("smith-mid-swing", &(0..10).map(|k| people::grounded(&people::smith_as(&people::swing(k), &people::MID), 52, 52, 60).0).collect::<Vec<_>>(), 12, &glow, &mut out);
     // bearings (Heph 2026-12-18: heart): the same walk carried with sass, or timidly
     person("smith-sassy", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::SASSY)), 30, 30, 36).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     person("smith-timid", &(0..8).map(|k| people::grounded(&people::smith(&people::gait(k, &people::TIMID)), 30, 30, 36).0).collect::<Vec<_>>(), 14, &glow, &mut out);
