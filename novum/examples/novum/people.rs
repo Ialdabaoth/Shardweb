@@ -748,10 +748,11 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(ell([0.0, head[1] - 0.4, head[2] + 4.6], [4.0, 3.6, 2.0], Mat::Apron));
         }
         Hat::Witch => {
+            // (the band is only a line where the crown meets the brim: Heph 2026-12-18)
             let z = head[2] + 3.6;
-            p.push(tube([0.0, head[1] - 0.6, z + 0.55], [0.0, head[1] - 0.6, z + 0.95], 4.3, 4.25, Mat::Bronze));
             p.push(tube([0.6, head[1] - 2.4, z + 6.4], [2.2, head[1] - 4.6, z + 9.2], 1.7, 0.5, Mat::Trousers));
-            p.push(tube([0.0, head[1] - 0.6, z + 0.4], [0.6, head[1] - 2.4, z + 6.4], 4.3, 1.7, Mat::Trousers));
+            p.push(tube([0.0, head[1] - 0.6, z + 1.0], [0.6, head[1] - 2.4, z + 6.4], 4.2, 1.7, Mat::Trousers));
+            p.push(tube([0.0, head[1] - 0.6, z + 0.5], [0.0, head[1] - 0.6, z + 1.0], 4.5, 4.4, Mat::Bronze));
             p.push(ell([0.0, head[1] - 0.4, z], [8.2, 7.6, 0.7], Mat::Trousers));
         }
         Hat::Crest => {
