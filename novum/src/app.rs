@@ -683,6 +683,11 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
         sound.save(path)?;
         println!("saved {}", path.display());
     }
+    // FRAME_LOG=file: every measured frame's processor times in ms (game step, slice list, upload), one a line
+    if let Ok(path) = var("FRAME_LOG") {
+        let lines: Vec<String> = build.iter().zip(&send).enumerate().map(|(i, (b, s))| format!("{:.2} {b:.2} {s:.2}", played.get(played.len().saturating_sub(build.len()) + i).copied().unwrap_or(0.0))).collect();
+        std::fs::write(&path, lines.join("\n")).map_err(|e| format!("{path}: {e}"))?;
+    }
     if let Ok(path) = var("USED_LOG") {
         let mut ids: std::collections::BTreeSet<String> = used.iter().map(|d| assets.defs[*d].id.clone()).collect();
         ids.extend(assets::looked_up());
