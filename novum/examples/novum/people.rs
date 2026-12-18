@@ -82,6 +82,31 @@ pub fn anime_face(iris: [[u8; 3]; 3]) -> Vec<(i32, i32, [u8; 3])> {
     f
 }
 
+/// Faces: eyes open; shut tight (timid, running blind); a smirk (lids half down, one corner of the mouth up).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mood {
+    Open,
+    Shut,
+    Smirk,
+}
+
+pub fn mood_face(iris: [[u8; 3]; 3], mood: Mood) -> Vec<(i32, i32, [u8; 3])> {
+    let left: Vec<(i32, i32, [u8; 3])> = match mood {
+        Mood::Open => return anime_face(iris),
+        // a squeezed lid: a line bowed down at the outer end, blush right under it
+        Mood::Shut => vec![(-5, -2, LASH), (-4, -1, LASH), (-3, -1, LASH), (-5, -3, BLUSH), (-4, -3, BLUSH), (-3, -3, BLUSH)],
+        // the lid drawn half over the iris: lash on the shine's row, the iris below
+        Mood::Smirk => vec![(-5, -1, LASH), (-4, -1, LASH), (-3, -1, LASH), (-4, -2, iris[1]), (-3, -2, iris[2]), (-5, -3, BLUSH)],
+    };
+    let mut f = left.clone();
+    f.extend(left.iter().map(|&(x, z, c)| (-1 - x, z, c)));
+    match mood {
+        Mood::Smirk => f.extend([(0, -4, MOUTH), (1, -4, MOUTH), (2, -3, MOUTH)]),
+        _ => f.push((0, -4, MOUTH)),
+    }
+    f
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mat {
     Skin,
@@ -208,11 +233,13 @@ pub struct Pose {
     pub tool_on: usize,
     /// Draw the tail past its root (false: the game hangs it as a spring chain of `lock` objects).
     pub tail: bool,
+    /// The face painted on.
+    pub mood: Mood,
 }
 
 impl Default for Pose {
     fn default() -> Pose {
-        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true }
+        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true, mood: Mood::Open }
     }
 }
 
@@ -573,7 +600,7 @@ pub fn smith(pose: &Pose) -> Figure {
             Part { shape: Shape::Moved(Box::new(shape), moves[bone].inverse()), mat: q.mat }
         })
         .collect();
-    let face = anime_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]]);
+    let face = mood_face([[34, 84, 74], [56, 138, 104], [128, 204, 156]], pose.mood);
     let face2 = anime_face2([[34, 84, 74], [56, 138, 104], [128, 204, 156]], [222, 120, 96]);
     Figure { parts, face, face2, head: moves[HEAD].apply(new_head) }
 }
@@ -625,6 +652,86 @@ pub fn walk(k: usize) -> Pose {
     p.turn[TOOL] = SLUNG;
     p
 }
+
+/// A bearing: how someone carries themselves. The same walk cycle, shaped by these, makes a different person
+/// (Heph 2026-12-18: "heart": a smith with sass and a swing in her hip; a white mage who timidly grips her staff
+/// and runs on her tiptoes with her eyes closed).
+#[derive(Clone, Copy)]
+pub struct Bearing {
+    /// Hip roll over the standing leg (rad), the shoulders countering it.
+    pub sway: f32,
+    /// Torso pitch: + chest out and back, - hunched forward.
+    pub lean: f32,
+    /// Head pitch: + chin up, - looking down.
+    pub chin: f32,
+    /// Leg swing (rad) and knee lift.
+    pub stride: f32,
+    pub knee: f32,
+    /// Up and down with each step (slices).
+    pub bounce: f32,
+    /// Heels up (rad of foot pitch, toes down).
+    pub tiptoe: f32,
+    /// Feet placed toward the middle line (rad of thigh roll): a runway walk.
+    pub cross: f32,
+    /// Arm swing (rad).
+    pub arms: f32,
+    /// The left hand on the hip.
+    pub hip_hand: bool,
+    /// Both hands clutching the tool upright before the chest.
+    pub clutch: bool,
+    pub mood: Mood,
+}
+
+/// Sass: a slow, proud, cross-stepping strut, hips rolling, chin up, the free hand on her hip, a smirk.
+pub const SASSY: Bearing = Bearing { sway: 0.24, lean: 0.12, chin: 0.12, stride: 0.42, knee: 0.7, bounce: 0.5, tiptoe: 0.0, cross: 0.12, arms: 0.3, hip_hand: true, clutch: false, mood: Mood::Smirk };
+/// Timid: quick little steps on tiptoe, hunched over the tool hugged to the chest, head down, eyes shut.
+pub const TIMID: Bearing = Bearing { sway: 0.0, lean: -0.22, chin: -0.18, stride: 0.3, knee: 1.1, bounce: 1.0, tiptoe: 0.55, cross: 0.0, arms: 0.0, hip_hand: false, clutch: true, mood: Mood::Shut };
+
+/// Frame `k` of 8 of a walk carried with bearing `b`.
+pub fn gait(k: usize, b: &Bearing) -> Pose {
+    let a = k as f32 / 8.0 * std::f32::consts::TAU;
+    let (s, c) = a.sin_cos();
+    let mut p = Pose::default();
+    p.mood = b.mood;
+    p.tail = false;
+    // tiptoe lifts the whole body by the heel's rise
+    p.shift = [-6.0 * b.sway * s, 0.0, b.bounce * (c.abs() - 1.0) + b.tiptoe * 2.2];
+    // the hip rolls out over whichever leg stands (the left stands as s > 0); the chest counters it
+    p.turn[PELVIS] = [0.0, b.sway * s, 0.12 * b.sway * s / 0.2];
+    p.turn[TORSO] = [b.lean, -0.7 * b.sway * s, 0.1 * s * (1.0 - b.sway * 3.0).max(0.0)];
+    p.turn[HEAD] = [b.chin - b.lean * 0.3, -0.3 * b.sway * s, -0.08 * s];
+    p.turn[THIGH_L] = [b.stride * s, b.cross - b.sway * s * 0.6, 0.0];
+    p.turn[THIGH_R] = [-b.stride * s, -b.cross - b.sway * s * 0.6, 0.0];
+    p.turn[SHIN_L] = [-b.knee * c.max(0.0) - 0.1, 0.0, 0.0];
+    p.turn[SHIN_R] = [-b.knee * (-c).max(0.0) - 0.1, 0.0, 0.0];
+    p.turn[FOOT_L] = [0.4 * c.max(0.0) * (1.0 - b.tiptoe) - b.tiptoe, -b.cross, 0.0];
+    p.turn[FOOT_R] = [0.4 * (-c).max(0.0) * (1.0 - b.tiptoe) - b.tiptoe, b.cross, 0.0];
+    p.turn[UPPER_L] = [-b.arms * s, -0.08, 0.0];
+    p.turn[UPPER_R] = [b.arms * s, 0.08, 0.0];
+    p.turn[LOWER_L] = [0.5, 0.0, 0.0];
+    p.turn[LOWER_R] = [0.5, 0.0, 0.0];
+    p.tool_on = TORSO;
+    p.turn[TOOL] = SLUNG;
+    if b.hip_hand {
+        // elbow out, the hand back on the hip
+        p.turn[UPPER_L] = [0.15, -0.75, 0.0];
+        p.turn[LOWER_L] = [0.3, 1.7, 0.0];
+    }
+    if b.clutch {
+        // both forearms up before the chest, the tool upright between them
+        let w = 0.06 * s;
+        p.turn[UPPER_L] = [0.45 + w, 0.7, 0.0];
+        p.turn[UPPER_R] = [0.45 - w, -0.7, 0.0];
+        p.turn[LOWER_L] = [1.5, 0.0, -1.0];
+        p.turn[LOWER_R] = [1.5, 0.0, 1.0];
+        p.tool_on = LOWER_R;
+        p.turn[TOOL] = CLUTCHED;
+    }
+    p
+}
+
+/// The tool's turn when hugged to the chest, head up under the chin (on the right forearm raised by `gait`'s clutch).
+pub const CLUTCHED: [f32; 3] = [0.6, -0.6, 0.0];
 
 /// The hammer's turn about the right hand's rest place when slung on the back (tool riding the torso).
 pub const SLUNG: [f32; 3] = [-1.9, -0.6, 0.0];

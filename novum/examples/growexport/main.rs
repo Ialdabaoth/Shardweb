@@ -171,6 +171,32 @@ fn main() {
     person("smith", &[sheet(&people::Pose::default())], 8, &glow, &mut out);
     person("smith-idle", &(0..4).map(|k| sheet(&people::idle(k))).collect::<Vec<_>>(), 5, &glow, &mut out);
     person("smith-walk", &(0..8).map(|k| sheet(&people::walk(k))).collect::<Vec<_>>(), 10, &glow, &mut out);
+    // bearings (Heph 2026-12-18: heart): the same walk carried with sass, or timidly
+    person("smith-sassy", &(0..8).map(|k| sheet(&people::gait(k, &people::SASSY))).collect::<Vec<_>>(), 8, &glow, &mut out);
+    person("smith-timid", &(0..8).map(|k| sheet(&people::gait(k, &people::TIMID))).collect::<Vec<_>>(), 14, &glow, &mut out);
+    if let Ok(v) = std::env::var("BEARING_TRY") {
+        // tuning: frames 0, 2, 4, 6 of a bearing's gait as stills try-0..3
+        let b = if v == "timid" { people::TIMID } else { people::SASSY };
+        for n in 0..4 {
+            person(&format!("try-{n}"), &[sheet(&people::gait(n * 2, &b))], 8, &glow, &mut out);
+        }
+    }
+    if let Ok(v) = std::env::var("CLUTCH_TRY") {
+        // tuning: up to 4 tool turns "p r y;p r y;..." as stills of the timid gait's frame 0
+        for (n, t) in v.split(';').enumerate() {
+            let t: Vec<f32> = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            let mut pose = people::gait(0, &people::TIMID);
+            pose.turn[people::TOOL] = [t[0], t[1], t[2]];
+            if t.len() >= 7 {
+                // upper pitch, upper roll (right; mirrored left), lower pitch, lower yaw
+                pose.turn[people::UPPER_R] = [t[3], t[4], 0.0];
+                pose.turn[people::UPPER_L] = [t[3], -t[4], 0.0];
+                pose.turn[people::LOWER_R] = [t[5], 0.0, -t[6]];
+                pose.turn[people::LOWER_L] = [t[5], 0.0, t[6]];
+            }
+            person(&format!("try-{n}"), &[sheet(&pose)], 8, &glow, &mut out);
+        }
+    }
     for k in 0..people::LOCKS.len() {
         person(&format!("lock-{k}"), &[people::lock(k)], 8, &[], &mut out);
     }

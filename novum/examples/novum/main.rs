@@ -263,6 +263,7 @@ fn make(args: &Args, assets: &Assets) -> Result<Setup, String> {
         "lightlab" => lightlab(assets),
         "people" => people_lineup(assets),
         "peoplewalk" => people_walk(assets),
+        "bearings" => bearings(assets),
         "cave" => cave_walk(assets, args),
         "bigcave" => big_cave_walk(assets, args),
         "bugs" => bug_meadow(assets, args),
@@ -316,10 +317,13 @@ fn people_lineup(assets: &Assets) -> Result<Setup, String> {
     // PEOPLE_2X: the twice-as-fine Smith, everything placed twice as far apart (the 1x swordsman drawn twice as
     // big, for size only)
     let k2 = if std::env::var("PEOPLE_2X").is_ok() { 2.0 } else { 1.0 };
-    let smith = if k2 > 1.0 { "person-smith-2x" } else { "person-smith" };
+    let id = std::env::var("PEOPLE_ID").unwrap_or_else(|_| "person-smith".into());
+    let smith = if k2 > 1.0 { "person-smith-2x" } else { id.as_str() };
     put("swordsman-idle", [40.0 * k2, 60.0 * k2], 0.0)?;
+    let ids: Vec<String> = std::env::var("PEOPLE_IDS").map(|v| v.split(',').map(String::from).collect()).unwrap_or_default();
     for (k, turn) in [0.0f32, 0.785, 1.571, 3.142].iter().enumerate() {
-        put(smith, [(80.0 + k as f32 * 40.0) * k2, 60.0 * k2], *turn)?;
+        let (one, turn) = if ids.len() == 4 { (ids[k].as_str(), 0.0) } else { (smith, *turn) };
+        put(one, [(80.0 + k as f32 * 40.0) * k2, 60.0 * k2], turn)?;
     }
     if k2 == 1.0 {
         for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern"].iter().enumerate() {
@@ -363,6 +367,87 @@ fn people_walk(assets: &Assets) -> Result<Setup, String> {
     let spacing = app::tilted(40.0).1;
     let chain = Chain::new(locks, people::LOCK_GAP);
     Ok(Setup { play: Some(Box::new(RingWalk { walker, centre, t: 0.0, chain, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+/// Bearings (Heph 2026-12-18: "heart"): the same Smith walking two rings, one with sass (a slow hip-rolling strut),
+/// one timid (quick tiptoe steps, hammer hugged, eyes shut); each with her tail hung as a spring chain.
+fn bearings(assets: &Assets) -> Result<Setup, String> {
+    use susuki::scene::{Light, Motion, Object};
+    let mut objects = Vec::new();
+    let mut put = |id: &str, pos: [f32; 2], turn: f32| -> Result<usize, String> {
+        let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+        objects.push(Object { def, paint: 0, pos, turn, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        Ok(objects.len() - 1)
+    };
+    let mut walkers = Vec::new();
+    for (id, centre, speed, fps, dir) in [("person-smith-sassy", [62.0, 64.0], 10.0, 8.0, 1.0), ("person-smith-timid", [148.0, 64.0], 20.0, 14.0, -1.0)] {
+        let obj = put(id, centre, 0.0)?;
+        let mut locks = Vec::new();
+        for k in 0..people::LOCKS.len() {
+            locks.push(put(&format!("person-lock-{k}"), centre, 0.0)?);
+        }
+        walkers.push(Walker { obj, centre, speed, fps, dir, chain: Chain::new(locks, people::LOCK_GAP) });
+    }
+    for (k, id) in ["grown-tuft", "grown-daisy", "grown-tuft", "grown-fern", "grown-tuft"].iter().enumerate() {
+        let _ = put(id, [22.0 + k as f32 * 42.0, 112.0 - (k % 2) as f32 * 6.0], k as f32);
+    }
+    let mut scene = Scene::new(objects, [210.0, 130.0], None, susuki::effects::Effects::new(&assets.sprites));
+    scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.45));
+    scene.lights.push(Light { pos: [105.0, 40.0], radius: 50.0, colour: [1.0, 0.7, 0.4], strength: 0.6 });
+    scene.focus = [105.0, 62.0];
+    let spacing = app::tilted(40.0).1;
+    Ok(Setup { play: Some(Box::new(Rings { walkers, t: 0.0, spacing })), scale: 4.0, tilt: 40.0, ..Setup::new(scene) })
+}
+
+struct Walker {
+    obj: usize,
+    centre: [f32; 2],
+    speed: f32,
+    fps: f32,
+    dir: f32,
+    chain: Chain,
+}
+
+struct Rings {
+    walkers: Vec<Walker>,
+    t: f32,
+    spacing: f32,
+}
+
+const BEARING_R: f32 = 24.0;
+
+impl Play for Rings {
+    fn update(&mut self, scene: &mut Scene, assets: &Assets, _keys: &Keys, cam_angle: f32, dt: f32) {
+        self.auto(scene, assets, cam_angle, dt);
+    }
+    fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
+        self.t += dt;
+        for w in &mut self.walkers {
+            let a = w.dir * self.t * w.speed / BEARING_R;
+            let o = &mut scene.objects[w.obj];
+            o.pos = [w.centre[0] + BEARING_R * a.sin(), w.centre[1] + BEARING_R * a.cos()];
+            let dir = [w.dir * a.cos(), -w.dir * a.sin()];
+            let step = std::f32::consts::FRAC_PI_4;
+            o.turn = (susuki::scene::facing(dir) / step).round() * step;
+            let (pos, turn) = (o.pos, o.turn);
+            let frame = ((self.t * w.fps).floor() as usize) % 8;
+            let bob = 0.7 * (frame as f32 / 8.0 * std::f32::consts::TAU).cos().abs() - 0.7;
+            let r = people::tail_root();
+            let (sn, cs) = turn.sin_cos();
+            let root = [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2] + bob];
+            w.chain.step(scene, root, [sn, -cs], turn, self.spacing, dt);
+        }
+    }
+    fn done(&self) -> bool {
+        self.walkers.iter().all(|w| self.t * w.speed > std::f32::consts::TAU * BEARING_R)
+    }
+    fn report(&self, _cut: bool) -> bool {
+        println!("both bearings walked their rings in {:.1} s", self.t);
+        true
+    }
+    fn focus(&self) -> [f32; 2] {
+        [105.0, 62.0]
+    }
 }
 
 struct RingWalk {
