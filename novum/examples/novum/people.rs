@@ -1584,23 +1584,32 @@ pub fn stance(who: &str, k: usize) -> Pose {
         // a ballerina: up on one toe, the other foot drawn up to the knee (retire), arms rounded before her and
         // opening wide as she rises; the big head and the braids hide anything at her sides
         "monk" => {
-            // poised (side to side, like a pendulum): the body nearly still on its toe, only a slow sway of the
-            // head and hips that sets her braids swinging from shoulder to shoulder
-            let open = 0.5 + 0.5 * late;
-            p.turn[THIGH_R] = [0.3, 1.2, 0.0];
-            p.turn[SHIN_R] = [0.0, -2.0, 0.0];
-            p.turn[FOOT_R] = [-0.9, 0.0, 0.0];
-            p.turn[THIGH_L] = [0.0, 0.2, 0.0];
-            p.turn[SHIN_L] = [0.0; 3];
-            p.turn[FOOT_L] = [-0.85, 0.0, -0.5];
-            p.shift = [-1.0 + 1.3 * b, 0.0, 0.0];
-            p.turn[PELVIS] = [0.0, 0.1 * b, 0.0];
-            p.turn[TORSO] = [0.14, -0.16 * b, 0.12 * late];
-            p.turn[HEAD] = [0.12, -0.22 * late, 0.2 * late];
-            p.turn[UPPER_L] = [0.95, -0.3 - 0.3 * open, 0.0];
-            p.turn[LOWER_L] = [0.5, 0.0, -0.6 + 0.2 * open];
-            p.turn[UPPER_R] = [0.95, 0.3 + 0.3 * open, 0.0];
-            p.turn[LOWER_R] = [0.5, 0.0, 0.6 - 0.2 * open];
+            // martial arts and ballet at once, and loose (Heph 2026-12-18: "loosen up her stance, and make it
+            // obvious that it is martial arts + ballet. You need to really sell every motion"). A second-position
+            // plie IS a horse stance: she sinks into it wide and turned out, one palm out in guard and one fist
+            // drawn back at the hip, then floats up through it onto her toes, feet drawing together, both arms
+            // sweeping out and up to a rounded fifth over her head, and melts down again; the hips and
+            // shoulders roll with it and nothing ever locks
+            let up = 0.5 - 0.5 * a.cos();
+            let arm = 0.5 - 0.5 * (a - 0.7).cos();
+            let bend = 0.8 * (1.0 - up);
+            let wide = 0.78 - 0.58 * up;
+            p.turn[THIGH_R] = [bend, wide, 0.0];
+            p.turn[THIGH_L] = [bend, -wide, 0.0];
+            p.turn[SHIN_R] = [-2.0 * bend, -wide * 0.45, 0.0];
+            p.turn[SHIN_L] = [-2.0 * bend, wide * 0.45, 0.0];
+            p.turn[FOOT_R] = [bend - 0.95 * up, -wide * 0.55, 0.3 + wide * 0.6];
+            p.turn[FOOT_L] = [bend - 0.95 * up, wide * 0.55, -0.3 - wide * 0.6];
+            p.shift = [1.4 * b, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, 0.14 * b, 0.3 * b];
+            p.turn[TORSO] = [0.2 * up - 0.16, -0.18 * b, -0.35 * late];
+            p.turn[HEAD] = [0.05 + 0.2 * up, -0.16 * late, 0.35 * later];
+            // (the arms pass out through the side on the way up and down, like wings)
+            let out = (arm * std::f32::consts::PI).sin();
+            p.turn[UPPER_L] = [1.25 + 1.3 * arm, -0.2 - 0.3 * arm - 0.75 * out, 0.0];
+            p.turn[LOWER_L] = [0.45 + 0.15 * arm, 0.0, -0.3];
+            p.turn[UPPER_R] = [-0.45 + 3.0 * arm, 0.45 + 0.05 * arm + 0.75 * out, 0.0];
+            p.turn[LOWER_R] = [1.5 - 0.9 * arm, 0.0, 0.3 * arm];
         }
         // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
         "thief" => {
@@ -1702,25 +1711,41 @@ pub fn monk_kata(k: usize) -> Pose {
         }
         p
     };
+    // Every move is sold (Heph 2026-12-18: "really sell every motion"; "martial arts + ballet"): each has a
+    // wind-up, one long clean line held, and a follow-through.
+    // the preparation: up onto her toes, feet together, arms opening low to the sides
+    let prep = set(&[
+        (THIGH_R, [0.0, 0.12, 0.0]), (THIGH_L, [0.0, -0.12, 0.0]), (FOOT_R, [-0.95, 0.0, 0.3]), (FOOT_L, [-0.95, 0.0, -0.3]),
+        (TORSO, [0.18, 0.0, 0.0]), (HEAD, [0.25, 0.0, 0.0]),
+        (UPPER_R, [0.25, 1.0, 0.0]), (LOWER_R, [0.25, 0.0, 0.0]), (UPPER_L, [0.25, -1.0, 0.0]), (LOWER_L, [0.25, 0.0, 0.0]),
+    ]);
+    // the plie she springs from: deep, wound up, arms wrapped across her
     let coil = Pose {
         shift: [0.0, -0.5, 0.0],
         ..set(&[
-            (THIGH_R, [1.0, 0.5, 0.0]), (THIGH_L, [1.0, -0.5, 0.0]), (SHIN_R, [-2.0, -0.2, 0.0]), (SHIN_L, [-2.0, 0.2, 0.0]),
-            (FOOT_R, [0.5, 0.0, 0.4]), (FOOT_L, [0.5, 0.0, -0.4]), (PELVIS, [0.0, 0.0, 0.5]), (TORSO, [-0.4, 0.0, 0.7]), (HEAD, [0.25, 0.0, -0.6]),
-            (UPPER_R, [0.9, -0.6, 0.0]), (LOWER_R, [1.2, 0.0, 0.8]), (UPPER_L, [0.9, 0.6, 0.0]), (LOWER_L, [1.2, 0.0, -0.8]),
+            (THIGH_R, [1.1, 0.6, 0.0]), (THIGH_L, [1.1, -0.6, 0.0]), (SHIN_R, [-2.2, -0.25, 0.0]), (SHIN_L, [-2.2, 0.25, 0.0]),
+            (FOOT_R, [0.6, 0.0, 0.5]), (FOOT_L, [0.6, 0.0, -0.5]), (PELVIS, [0.0, 0.0, 0.6]), (TORSO, [-0.5, 0.0, 0.8]), (HEAD, [0.3, 0.0, -0.7]),
+            (UPPER_R, [0.9, -0.7, 0.0]), (LOWER_R, [1.3, 0.0, 0.8]), (UPPER_L, [0.9, 0.7, 0.0]), (LOWER_L, [1.3, 0.0, -0.8]),
         ])
     };
-    let kick = set(&[
-        (THIGH_L, [0.0, 0.12, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [0.15, 1.5, 0.0]), (SHIN_R, [0.0, 0.05, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
-        (TORSO, [0.1, 0.0, 0.0]), (HEAD, [0.15, 0.0, 0.0]),
-        (UPPER_R, [0.2, 1.35, 0.0]), (LOWER_R, [0.1, 0.0, 0.0]), (UPPER_L, [0.2, -1.35, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]),
-    ]);
-    let palm = Pose {
-        shift: [0.0, 1.2, 0.0],
+    // in the air: a full side split, toes pointed, turning; the arms rounded over her head, then flung wide
+    let split = |open: f32| {
+        set(&[
+            (THIGH_R, [0.1, 1.5, 0.0]), (THIGH_L, [0.1, -1.45, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]), (FOOT_L, [-0.8, 0.0, 0.0]),
+            (TORSO, [0.22, 0.0, 0.0]), (HEAD, [0.3, 0.0, 0.0]),
+            (UPPER_R, [2.6 - 2.3 * open, 0.45 + 0.95 * open, 0.0]), (LOWER_R, [0.6 - 0.5 * open, 0.0, 0.0]),
+            (UPPER_L, [2.6 - 2.3 * open, -0.45 - 0.95 * open, 0.0]), (LOWER_L, [0.6 - 0.5 * open, 0.0, 0.0]),
+        ])
+    };
+    // the palm strike: a long lunge, front knee deep, the back leg one straight line with the body and the
+    // striking arm, the other arm thrown straight out behind; `hit` drives it past its mark for a frame
+    let palm = |hit: f32| Pose {
+        shift: [0.0, 2.4 + 1.2 * hit, 0.0],
         ..set(&[
-            (THIGH_R, [0.8, 0.8, 0.0]), (THIGH_L, [0.8, -0.8, 0.0]), (SHIN_R, [-1.6, -0.36, 0.0]), (SHIN_L, [-1.6, 0.36, 0.0]),
-            (FOOT_R, [0.8, -0.44, 0.7]), (FOOT_L, [0.8, 0.44, -0.7]), (TORSO, [-0.2, 0.0, 0.0]), (HEAD, [0.1, 0.0, 0.0]),
-            (UPPER_R, [1.6, 0.05, 0.0]), (LOWER_R, [0.0, 0.0, 0.0]), (UPPER_L, [-0.7, -0.35, 0.0]), (LOWER_L, [1.7, 0.0, 0.0]),
+            (THIGH_L, [1.05, -0.3, 0.0]), (SHIN_L, [-1.2, 0.1, 0.0]), (FOOT_L, [0.15, 0.0, -0.3]),
+            (THIGH_R, [-0.8, 0.3, 0.0]), (SHIN_R, [-0.1, 0.0, 0.0]), (FOOT_R, [0.65, 0.0, 0.5]),
+            (PELVIS, [0.0, 0.0, -0.3]), (TORSO, [-0.4 - 0.12 * hit, 0.0, -0.45]), (HEAD, [0.35, 0.0, 0.5]),
+            (UPPER_R, [1.5, 0.0, 0.0]), (LOWER_R, [0.0, 0.0, 0.0]), (UPPER_L, [-1.1, -0.35, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]),
         ])
     };
     // bent over backwards from the knees and the waist; `w` wheels the arms through the hold
@@ -1728,20 +1753,35 @@ pub fn monk_kata(k: usize) -> Pose {
         shift: [0.0, 2.4, 0.0],
         ..set(&[
             (THIGH_R, [0.75, 0.4, 0.0]), (THIGH_L, [0.75, -0.4, 0.0]), (SHIN_R, [-1.5, -0.18, 0.0]), (SHIN_L, [-1.5, 0.18, 0.0]),
-            (FOOT_R, [0.75, -0.22, 0.4]), (FOOT_L, [0.75, 0.22, -0.4]), (TORSO, [1.15, 0.0, 0.0]), (HEAD, [-0.45, 0.0, 0.0]),
+            (FOOT_R, [0.75, -0.22, 0.4]), (FOOT_L, [0.75, 0.22, -0.4]), (TORSO, [1.25, 0.0, 0.0]), (HEAD, [-0.45, 0.0, 0.0]),
             (UPPER_R, [-0.4 + 1.1 * w, 1.25, 0.0]), (LOWER_R, [0.3, 0.0, 0.0]), (UPPER_L, [0.7 - 1.1 * w, -1.25, 0.0]), (LOWER_L, [0.3, 0.0, 0.0]),
         ])
     };
+    // the kick: the knee snatched up tight (the chamber), then the leg thrown straight up past her head, on
+    // her toe, leaning away from it; and it follows through down and back into an arabesque, the body tipped
+    // forward over the standing leg, one arm reaching on ahead
+    let chamber = set(&[
+        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [1.7, 0.2, 0.0]), (SHIN_R, [-2.3, 0.0, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
+        (TORSO, [0.1, 0.0, 0.2]), (HEAD, [0.1, 0.0, 0.0]),
+        (UPPER_L, [1.0, -0.4, 0.0]), (LOWER_L, [1.3, 0.0, 0.0]), (UPPER_R, [0.2, 0.6, 0.0]), (LOWER_R, [1.4, 0.0, 0.0]),
+    ]);
     let high = set(&[
-        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [2.2, 0.15, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
-        (TORSO, [0.35, 0.0, 0.0]), (HEAD, [-0.1, 0.0, 0.0]),
-        (UPPER_L, [1.0, -0.3, 0.0]), (LOWER_L, [1.3, 0.0, 0.0]), (UPPER_R, [-0.5, 0.7, 0.0]), (LOWER_R, [0.5, 0.0, 0.0]),
+        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.95, 0.0, 0.0]), (THIGH_R, [2.75, 0.12, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
+        (TORSO, [0.5, 0.0, 0.0]), (HEAD, [-0.15, 0.0, 0.0]),
+        (UPPER_L, [1.3, -0.25, 0.0]), (LOWER_L, [0.2, 0.0, 0.0]), (UPPER_R, [0.2, 1.35, 0.0]), (LOWER_R, [0.15, 0.0, 0.0]),
+    ]);
+    let arabesque = set(&[
+        (THIGH_L, [0.25, 0.05, 0.0]), (SHIN_L, [-0.1, 0.0, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [-1.2, 0.15, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
+        (TORSO, [-0.55, 0.0, 0.0]), (HEAD, [0.5, 0.0, 0.0]),
+        (UPPER_L, [1.9, -0.2, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]), (UPPER_R, [-0.9, 0.6, 0.0]), (LOWER_R, [0.1, 0.0, 0.0]),
     ]);
     // (frame, pose): held between equal neighbours, eased between different ones; strikes arrive fast
-    let keys: [(f32, Pose); 13] = [
-        (0.0, rest), (5.0, rest), (9.0, coil), (10.0, coil), (12.0, kick), (21.0, kick), (23.0, palm), (27.0, palm),
-        (31.0, lean(0.0)), (39.0, lean(1.0)), (41.0, high), (44.0, high), (48.0, rest),
+    let keys: [(f32, Pose); 20] = [
+        (0.0, rest), (3.0, rest), (6.0, prep), (7.0, prep), (9.0, coil), (10.0, coil), (12.0, split(0.0)), (15.0, split(0.0)), (18.0, split(1.0)), (21.0, split(1.0)),
+        (23.0, palm(1.0)), (24.5, palm(0.0)), (27.0, palm(0.0)),
+        (31.0, lean(0.0)), (39.0, lean(1.0)), (40.0, chamber), (41.0, high), (44.0, high), (46.0, arabesque), (47.3, arabesque),
     ];
+    let keys: Vec<(f32, Pose)> = keys.into_iter().chain([(48.0, rest)]).collect();
     let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
     let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
     let mut p = blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u));
