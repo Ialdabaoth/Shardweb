@@ -1851,6 +1851,150 @@ impl Play for Red {
     }
 }
 
+/// The Red Mage casting in the world (Heph 2026-12-18: "a red mage casting Shield (an earth spell), Smite (a fire
+/// spell), and Heroism (a light spell)"). One pass of her moves is all three, each on the beat that suits it:
+/// her two stomps and her block raise a wall of stone before her (Shield); her chop brings fire down the line
+/// of the blade and along the ground (Smite); and where her aura burned she stands in a shaft of gold (Heroism).
+struct RedCast {
+    at: [f32; 2],
+    obj: usize,
+    floor: usize,
+    bits: Vec<usize>,
+    rocks: Vec<usize>,
+    fire: Volume,
+    gold: Volume,
+    t: f32,
+    spacing: f32,
+}
+
+impl RedCast {
+    fn parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<RedCast, String> {
+        use susuki::scene::{Motion, Object};
+        let mut put = |id: &str| -> Result<usize, String> {
+            let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+            objects.push(Object { tall: 1.0, def, paint: 0, pos: AWAY, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+            Ok(objects.len() - 1)
+        };
+        let obj = put("person-red-kata")?;
+        let floor = put("fx-circle")?;
+        let bits = (0..110).map(|_| put("fx-ember")).collect::<Result<Vec<_>, _>>()?;
+        let rocks = (0..7).map(|k| put(&format!("grown-boulder-{}", k % 3))).collect::<Result<Vec<_>, _>>()?;
+        let fire = Volume::new(assets, objects, [at[0] + 62.0, at[1], 6.0])?;
+        let gold = Volume::around(assets, objects, [at[0] + 19.0, at[1]])?;
+        Ok(RedCast { at, obj, floor, bits, rocks, fire, gold, t: 0.0, spacing: app::tilted(40.0).1 })
+    }
+    /// Where she stands now (each stomp and the chop carry her forward; she walks back as the loop closes).
+    fn pos(&self) -> [f32; 2] {
+        let span = people::RED_FRAMES as f32 / people::RED_FPS;
+        let t = self.t % span;
+        let [s1, s2, _, chop, _, a1] = people::RED_TIMES;
+        let step = |at: f32| ((t - at + 0.2) / 0.2).clamp(0.0, 1.0);
+        let back = 1.0 - ((t - a1) / (span - a1)).clamp(0.0, 1.0);
+        let gone = (step(s1) * 7.0 + step(s2) * 7.0 + ((t - chop + 0.1) / 0.1).clamp(0.0, 1.0) * 5.0) * back;
+        [self.at[0] + gone, self.at[1]]
+    }
+    fn step(&mut self, scene: &mut Scene, dt: f32) {
+        use susuki::scene::Light;
+        self.t += dt;
+        let span = people::RED_FRAMES as f32 / people::RED_FPS;
+        let t = self.t % span;
+        let [s1, s2, hit, chop, a0, a1] = people::RED_TIMES;
+        for &b in &self.bits {
+            scene.objects[b].pos = AWAY;
+        }
+        let hash = |n: usize, k: f32| ((n as f32 * 12.9898 + k * 78.233).sin() * 43758.547).fract().abs();
+        let mut n = 0;
+        // she faces +x
+        let pos = self.pos();
+        let o = &mut scene.objects[self.obj];
+        o.pos = pos;
+        o.turn = -std::f32::consts::FRAC_PI_2;
+        // SHIELD (stone): a stone is driven up beside each stomp, and at the block the rest of the wall comes up
+        // in an arc before her board; it stands while she fights and sinks when she is done
+        let wall = [self.at[0] + 36.0, self.at[1]];
+        for (k, &r) in self.rocks.clone().iter().enumerate() {
+            let born = match k {
+                0 => s1,
+                1 => s2,
+                _ => hit - 0.12 + 0.04 * k as f32,
+            };
+            let a = [-1.25f32, 1.25, 0.0, -0.45, 0.45, -0.85, 0.85][k];
+            let up = ((t - born) / 0.16).clamp(0.0, 1.0);
+            let down = 1.0 - ((t - a1 - 0.1) / 0.5).clamp(0.0, 1.0);
+            // (it overshoots as it comes up, and settles)
+            let rise = (up * (1.0 + 0.5 * (1.0 - up) * 4.0 * up)) * down;
+            let o = &mut scene.objects[r];
+            o.pos = if rise > 0.02 { [wall[0] + 17.0 * a.cos(), wall[1] + 20.0 * a.sin()] } else { AWAY };
+            o.turn = k as f32 * 1.9;
+            o.scale = 0.75 + 0.12 * (k % 3) as f32;
+            o.tall = (0.15 + 1.15 * rise) * if k == 2 { 1.25 } else { 1.0 };
+            // dust thrown up round each as it breaks the ground
+            let u = (t - born) / 0.6;
+            if (0.0..1.0).contains(&u) {
+                for q in 0..7 {
+                    let b = q as f32 / 7.0 * std::f32::consts::TAU + hash(q, k as f32);
+                    let d = (5.0 + 12.0 * (1.0 - (1.0 - u) * (1.0 - u))) * (0.7 + 0.5 * hash(q, 3.0 + k as f32));
+                    if n < self.bits.len() {
+                        let o = &mut scene.objects[self.bits[n]];
+                        o.paint = 2;
+                        o.pos = [wall[0] + 17.0 * a.cos() + d * b.cos(), wall[1] + 20.0 * a.sin() + d * b.sin() * 0.8];
+                        o.alt = (1.0 + 9.0 * u * hash(q, 5.0)) * self.spacing;
+                        o.scale = (1.0 + 1.4 * u) * (1.0 - u * u).max(0.05);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        // SMITE (fire): where the chop lands fire bursts and runs on along the ground past the wall
+        let smiting = t >= chop && t < chop + 0.45;
+        let mouth = [self.at[0] + 62.0, self.at[1], 6.0];
+        self.fire.step(dt.min(0.034), 0, smiting.then_some(mouth), mouth);
+        self.fire.draw(scene, self.spacing);
+        let u = (t - chop) / 0.3;
+        if (0.0..1.0).contains(&u) {
+            scene.lights.push(Light { pos: [mouth[0], mouth[1]], radius: 90.0, colour: [1.0, 0.85, 0.55], strength: 1.0 - u });
+            // and a streak down out of the sky onto the blade
+            for q in 0..16 {
+                if n < self.bits.len() {
+                    let o = &mut scene.objects[self.bits[n]];
+                    o.paint = 1;
+                    o.pos = [mouth[0] + (hash(q, 21.0) - 0.5) * 3.0, mouth[1] + (hash(q, 22.0) - 0.5) * 3.0];
+                    o.alt = (6.0 + q as f32 * 4.0 * (1.0 - u * 0.5)) * self.spacing;
+                    o.scale = (1.6 - q as f32 * 0.06) * (1.0 - u);
+                    n += 1;
+                }
+            }
+        }
+        // HEROISM (light): she stands tall in a shaft of gold dust, a gold circle under her, motes climbing
+        let on = ((t - a0) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - a1) / 0.3).clamp(0.0, 1.0));
+        let well = [pos[0], pos[1], 44.0];
+        self.gold.origin = [pos[0] - 22.0 * self.gold.cell, pos[1] - 22.0 * self.gold.cell, 0.0];
+        self.gold.step(dt.min(0.034), 3, (on > 0.5).then_some(well), well);
+        self.gold.draw(scene, self.spacing);
+        let fl = &mut scene.objects[self.floor];
+        fl.paint = 4;
+        fl.pos = if on > 0.0 { pos } else { AWAY };
+        fl.scale = 0.5 + 0.7 * on;
+        fl.turn = -self.t * 2.0;
+        if on > 0.0 {
+            scene.lights.push(Light { pos, radius: 80.0, colour: [1.0, 0.9, 0.6], strength: (0.8 + 0.15 * (self.t * 9.0).sin()) * on });
+            for q in 0..22 {
+                let a = q as f32 * 2.4 + self.t * 1.2;
+                let up = (self.t * 0.9 + hash(q, 17.0)).fract();
+                let r = 12.0 - 4.0 * up;
+                if n < self.bits.len() {
+                    let o = &mut scene.objects[self.bits[n]];
+                    o.paint = 4;
+                    o.pos = [pos[0] + r * a.cos(), pos[1] + r * a.sin() * 0.8];
+                    o.alt = up * 56.0 * self.spacing;
+                    o.scale = (1.2 - up) * on;
+                    n += 1;
+                }
+            }
+        }
+    }
+}
+
 /// The Smith's hammer swing, from four sides at once (SWING_ID picks another object).
 fn swing_show(assets: &Assets) -> Result<Setup, String> {
     use susuki::scene::{Light, Motion, Object};
@@ -2364,7 +2508,9 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             }
         }
         let first = scene.objects.len();
-        let spell = if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
+        let spell = if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "rm") {
+            Caster::Red(RedCast::parts(assets, &mut scene.objects, [at[0] + 20.0, at[1]])?)
+        } else if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
             Caster::White(Bless::parts(assets, &mut scene.objects, [at[0] + 44.0, at[1]])?)
         } else {
             Caster::Black(spell_parts(assets, &mut scene.objects, at)?)
@@ -2396,6 +2542,7 @@ fn wind_at(scene: &Scene, at: [f32; 2]) -> [f32; 2] {
 enum Caster {
     Black(Spell),
     White(Bless),
+    Red(RedCast),
 }
 
 impl Caster {
@@ -2403,18 +2550,21 @@ impl Caster {
         match self {
             Caster::Black(s) => s.step(scene, dt),
             Caster::White(b) => b.step(scene, dt),
+            Caster::Red(r) => r.step(scene, dt),
         }
     }
     fn at(&self) -> [f32; 2] {
         match self {
             Caster::Black(s) => s.at,
             Caster::White(b) => b.at,
+            Caster::Red(r) => r.pos(),
         }
     }
     fn t(&self) -> f32 {
         match self {
             Caster::Black(s) => s.t,
             Caster::White(b) => b.t,
+            Caster::Red(r) => r.t,
         }
     }
 }
@@ -2538,7 +2688,26 @@ impl Play for Meadow {
             let times = people::CAST_TIMES;
             mobs.push(at);
             scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 14.0, strength: 0.8 });
-            if white {
+            if let Caster::Red(r) = spell {
+                // each stomp and the chop shove the grass away; the gold lifts it
+                let span = people::RED_FRAMES as f32 / people::RED_FPS;
+                let rt = r.t % span;
+                let [s1, s2, _, chop, a0, a1] = people::RED_TIMES;
+                for at_t in [s1, s2] {
+                    if rt >= at_t && rt < at_t + 0.3 {
+                        scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 34.0, strength: -0.9 });
+                    }
+                }
+                if rt >= chop && rt < chop + 0.6 {
+                    let reach = ((rt - chop) * 4.0).min(1.0);
+                    for k in 1..=4 {
+                        scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 20.0 + k as f32 * 24.0 * reach, at[1]], radius: 24.0, strength: -1.0 });
+                    }
+                }
+                if rt >= a0 && rt < a1 {
+                    scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 46.0, strength: -0.5 });
+                }
+            } else if white {
                 // hers goes out all round her, gently
                 if phase >= times[2] && phase < times[3] + 0.3 {
                     scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 30.0 + 40.0 * ((phase - times[2]) * 2.0).min(1.0), strength: -0.7 });
@@ -2554,7 +2723,7 @@ impl Play for Meadow {
                     mobs.push(p);
                 }
             }
-            let lead = if white { 0.0 } else { 44.0 };
+            let lead = if white { 0.0 } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
             self.look = [self.look[0] + (at[0] + lead - self.look[0]) * (dt * 3.0).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * 3.0).min(1.0)];
         }
         let l = self.land;
