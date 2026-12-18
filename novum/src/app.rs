@@ -637,7 +637,7 @@ fn bench(args: &Args, assets: &Assets, make: Make) -> Result<(), String> {
         if let Some(sight) = &scene.sight { renderer.set_sight(sight); }
         if let Some(mut grid) = scene.glow.take() {
             grid.step(assets, &scene, &cam, spacing);
-            renderer.set_light_grid(&grid.bytes);
+            if grid.changed { renderer.set_light_grid(&grid.bytes); }
             scene.glow = Some(grid);
         }
         renderer.draw(&globals(assets, &scene, &cam, args.lit, std::env::var("NO_OUTLINE").is_err()).with_outline(std::env::var("OUTLINE").ok().as_deref()), &instances, &solid, &effects, None);
@@ -1099,7 +1099,7 @@ impl Demo {
         let view = texture.texture.create_view(&Default::default());
         if let Some(mut grid) = self.scene.glow.take() {
             grid.step(assets, &self.scene, &cam, tilted(self.tilt).1);
-            self.renderer.set_light_grid(&grid.bytes);
+            if grid.changed { self.renderer.set_light_grid(&grid.bytes); }
             self.scene.glow = Some(grid);
         }
         if let Some(sight) = &self.scene.sight { self.renderer.set_sight(sight); }

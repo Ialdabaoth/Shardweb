@@ -119,6 +119,14 @@ pub struct Slice {
     pub oy: i16,
 }
 
+impl Sheet {
+    /// Whether it is a thing that glows (most of it, or a good patch of it), not one with a glint in its eye.
+    pub fn glows(&self) -> bool {
+        let n = self.glow[3];
+        n >= 6.0 || n >= 1.0 && n >= self.fill.iter().map(|&f| f as f32).sum::<f32>() * 0.3
+    }
+}
+
 /// The slices of one sheet, bottom first.
 pub struct Sheet {
     pub slices: Vec<Slice>,

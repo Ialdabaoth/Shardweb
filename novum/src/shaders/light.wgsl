@@ -565,6 +565,7 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
       if (object) { at.y += f32(me.r); }
       let w = world_at(at);
       var lit_by = vec3<f32>(0.0);
+      var grid_add = vec3<f32>(0.0);
       var lamp_lit = vec3<f32>(0.0);
       var share = 0.0;
       var n = vec3<f32>(0.0, 0.0, 1.0);
@@ -596,7 +597,12 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
           let e = pow(most / 56.0, 1.5);
           let a = min(floor(e * g.weather.w + 0.5 + (speck - 0.5) * select(0.6, MELT, ordered)) / g.weather.w, 1.1);
           let col = reach / most;
-          lit_by += col * a;
+          // By night the light gives a thing back its own colours, as a lamp does. By day the sun has done that
+          // already: the light only adds its colour on top, or a red glow would take the green out of grass.
+          let night = clamp((1.0 - dot(g.grade_mul.rgb, vec3<f32>(0.333))) * 2.0, 0.0, 1.0);
+          grid_add += col * a;
+          let an = a * night;
+          lit_by += col * an;
           if (normal && object) {
             // it comes from where the grid is brighter
             let c = vec3<i32>(floor(q));
@@ -606,9 +612,9 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
               dot(grid_cell(c + vec3<i32>(0, 1, 0)) - grid_cell(c - vec3<i32>(0, 1, 0)), lum),
               dot(grid_cell(c + vec3<i32>(0, 0, 1)) - grid_cell(c - vec3<i32>(0, 0, 1)), lum)) + vec3<f32>(0.0, 0.0, 0.004);
             let to = normalize(vec3<f32>(grad.x * g.cam.z - grad.y * g.cam.w, grad.x * g.cam.w + grad.y * g.cam.z, grad.z));
-            lamp_lit += col * a * in_ramp(me4.a, lit_amount(n, to, me4.a), plain);
+            lamp_lit += col * an * in_ramp(me4.a, lit_amount(n, to, me4.a), plain);
           }
-          share += a;
+          share += an;
         }
       }
       if (share > 0.0) {
@@ -622,6 +628,7 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
         // noon, in its own colour (Heph 2026-12-18: "emission that actually affects the local lighting")
         out = min(out + plain * lit_by * 0.6 + lit_by * 14.0, vec3<f32>(255.0));
       }
+      out = min(out + plain * grid_add * 0.55 + grid_add * 20.0, vec3<f32>(255.0));
     }
   }
   // Fog: drifts of it roll downwind over everything, thicker in places, in a few steps of thickness.

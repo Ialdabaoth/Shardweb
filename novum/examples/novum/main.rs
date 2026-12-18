@@ -752,6 +752,11 @@ struct Volume {
     /// What the intensity means: 0 heat (fire), 1 charge (lightning), 2 cold (a blizzard).
     kind: u8,
     marks: Vec<usize>,
+    /// The box of cells that hold anything (lo, hi inclusive), with room for it to move: all the work is done
+    /// inside it, and none at all when the volume is empty.
+    live: Option<([usize; 3], [usize; 3])>,
+    /// Whether its cubes are parked out of sight.
+    parked: bool,
     /// Marks laid this cast: where (world px), how big, how old (s).
     laid: Vec<([f32; 2], f32, f32, u8)>,
 }
@@ -770,7 +775,7 @@ impl Volume {
         let smoke = (0..600).map(|_| put("fx-smoke")).collect::<Result<Vec<_>, _>>()?;
         let marks = (0..10).map(|_| put("fx-mark")).collect::<Result<Vec<_>, _>>()?;
         let origin = [mouth[0] - 5.0 * cell, mouth[1] - n[1] as f32 * cell * 0.5, 0.0];
-        Ok(Volume { n, cell, origin, dense: vec![0.0; n[0] * n[1] * n[2]], heat: vec![0.0; n[0] * n[1] * n[2]], hot, smoke, time: 0.0, push: 0.0, kind: 0, marks, laid: Vec::new() })
+        Ok(Volume { n, cell, origin, dense: vec![0.0; n[0] * n[1] * n[2]], heat: vec![0.0; n[0] * n[1] * n[2]], hot, smoke, time: 0.0, push: 0.0, kind: 0, marks, laid: Vec::new(), live: None, parked: false })
     }
     fn at(&self, x: usize, y: usize, z: usize) -> usize {
         (z * self.n[1] + y) * self.n[0] + x
@@ -797,6 +802,7 @@ impl Volume {
         self.kind = kind;
         self.dense.iter_mut().for_each(|d| *d = 0.0);
         self.heat.iter_mut().for_each(|d| *d = 0.0);
+        self.live = None;
     }
     /// Charge left in the air where a bolt passed (world px, z slices).
     fn charge(&mut self, p: [f32; 3], much: f32) {
@@ -807,9 +813,20 @@ impl Volume {
         if c[0] < 0.0 || c[1] < 0.0 || c[2] < 0.0 || c[0] >= self.n[0] as f32 || c[1] >= self.n[1] as f32 || c[2] >= self.n[2] as f32 {
             return;
         }
-        let i = self.at(c[0] as usize, c[1] as usize, c[2] as usize);
+        let c = [c[0] as usize, c[1] as usize, c[2] as usize];
+        self.reach(c, c);
+        let i = self.at(c[0], c[1], c[2]);
         self.dense[i] = self.dense[i].max(much);
         self.heat[i] = 1.0;
+    }
+    /// Widens the live box to hold these cells and two more all round.
+    fn reach(&mut self, lo: [usize; 3], hi: [usize; 3]) {
+        let n = self.n;
+        let (lo, hi) = ([lo[0].saturating_sub(2), lo[1].saturating_sub(2), lo[2].saturating_sub(2)], [(hi[0] + 2).min(n[0] - 1), (hi[1] + 2).min(n[1] - 1), (hi[2] + 2).min(n[2] - 1)]);
+        self.live = Some(match self.live {
+            Some((a, b)) => ([a[0].min(lo[0]), a[1].min(lo[1]), a[2].min(lo[2])], [b[0].max(hi[0]), b[1].max(hi[1]), b[2].max(hi[2])]),
+            None => (lo, hi),
+        });
     }
     /// A mark on the ground, unless one lies near already.
     fn mark(&mut self, at: [f32; 2], size: f32) {
@@ -831,11 +848,17 @@ impl Volume {
         self.push = if source.is_some() { 1.0 } else { self.push * (-dt * 2.2).exp() };
         let (n, cell) = (self.n, self.cell);
         let m = [(mouth[0] - self.origin[0]) / cell, (mouth[1] - self.origin[1]) / cell, (mouth[2] - self.origin[2]) / cell];
+        if source.is_some() {
+            let c = [(m[0].max(0.0) as usize).min(n[0] - 1), (m[1].max(0.0) as usize).min(n[1] - 1), (m[2].max(0.0) as usize).min(n[2] - 1)];
+            self.reach([c[0], c[1].saturating_sub(4), c[2].saturating_sub(4)], [c[0] + 3, c[1] + 4, c[2] + 4]);
+        }
+        let Some((la, lb)) = self.live else { return };
         let (old_d, old_h) = (self.dense.clone(), self.heat.clone());
         let t = self.time;
-        for z in 0..n[2] {
-            for y in 0..n[1] {
-                for x in 0..n[0] {
+        let mut still: Option<([usize; 3], [usize; 3])> = None;
+        for z in la[2]..=lb[2] {
+            for y in la[1]..=lb[1] {
+                for x in la[0]..=lb[0] {
                     let p = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
                     let i = self.at(x, y, z);
                     let hot = old_h[i];
@@ -871,10 +894,25 @@ impl Volume {
                     };
                     self.dense[i] = d * (-dt * thin).exp();
                     self.heat[i] = h * (-dt * cool).exp();
+                    if self.dense[i] < 0.02 {
+                        self.dense[i] = 0.0;
+                        self.heat[i] = 0.0;
+                    } else {
+                        still = Some(match still {
+                            Some((a, b)) => ([a[0].min(x), a[1].min(y), a[2].min(z)], [b[0].max(x), b[1].max(y), b[2].max(z)]),
+                            None => ([x, y, z], [x, y, z]),
+                        });
+                    }
                 }
             }
         }
+        self.live = None;
+        if let Some((a, b)) = still {
+            self.reach(a, b);
+        }
         if let Some(_) = source {
+            let c = [(m[0].max(0.0) as usize).min(n[0] - 1), (m[1].max(0.0) as usize).min(n[1] - 1), (m[2].max(0.0) as usize).min(n[2] - 1)];
+            self.reach([c[0], c[1].saturating_sub(4), c[2].saturating_sub(4)], [c[0] + 3, c[1] + 4, c[2] + 4]);
             // the mouth: a ball of white-hot stuff, uneven so the cone flickers
             for dz in -4i32..=4 {
                 for dy in -4i32..=4 {
@@ -912,10 +950,18 @@ impl Volume {
         let tick = (self.time * 12.0) as u32;
         // what is drawn is the fields under a 3D gaussian blur (Heph 2026-12-18), so a body of flame, smoke or
         // mist has a soft skin and smooth bands of colour, not the grain of single cells
-        let (soft_d, soft_h) = (self.blurred(&self.dense), self.blurred(&self.heat));
-        for z in 0..self.n[2] {
-            for y in 0..self.n[1] {
-                for x in 0..self.n[0] {
+        let Some((la, lb)) = self.live else {
+            if !self.parked {
+                for &o in self.hot.iter().chain(&self.smoke) {
+                    scene.objects[o].pos = AWAY;
+                }
+            }
+            return self.draw_marks(scene);
+        };
+        let (soft_d, soft_h) = (self.blurred(&self.dense, la, lb), self.blurred(&self.heat, la, lb));
+        for z in la[2]..=lb[2] {
+            for y in la[1]..=lb[1] {
+                for x in la[0]..=lb[0] {
                     let i = self.at(x, y, z);
                     let (d, h) = (soft_d[i], soft_h[i]);
                     if d < 0.11 {
@@ -955,6 +1001,9 @@ impl Volume {
         for &o in &self.smoke[si..] {
             scene.objects[o].pos = AWAY;
         }
+        self.draw_marks(scene);
+    }
+    fn draw_marks(&self, scene: &mut Scene) {
         for (k, &o) in self.marks.iter().enumerate() {
             let ob = &mut scene.objects[o];
             match self.laid.get(k) {
@@ -969,16 +1018,16 @@ impl Volume {
         }
     }
     /// A field under a gaussian blur in all three directions (two passes of 1 2 1 each way: sigma about a cell).
-    fn blurred(&self, f: &[f32]) -> Vec<f32> {
+    fn blurred(&self, f: &[f32], la: [usize; 3], lb: [usize; 3]) -> Vec<f32> {
         let n = self.n;
         let step = [1usize, n[0], n[0] * n[1]];
         let mut a = f.to_vec();
-        let mut b = vec![0.0; f.len()];
+        let mut b = f.to_vec();
         for _ in 0..2 {
             for axis in 0..3 {
-                for z in 0..n[2] {
-                    for y in 0..n[1] {
-                        for x in 0..n[0] {
+                for z in la[2]..=lb[2] {
+                    for y in la[1]..=lb[1] {
+                        for x in la[0]..=lb[0] {
                             let i = (z * n[1] + y) * n[0] + x;
                             let k = [x, y, z][axis];
                             let lo = if k > 0 { a[i - step[axis]] } else { 0.0 };
@@ -995,9 +1044,10 @@ impl Volume {
     /// How much heat there is, and where its middle is (world px): for the light it throws.
     fn glow(&self) -> (f32, [f32; 2]) {
         let (mut sum, mut cx, mut cy) = (0.0, 0.0, 0.0);
-        for z in 0..self.n[2] {
-            for y in 0..self.n[1] {
-                for x in 0..self.n[0] {
+        let Some((la, lb)) = self.live else { return (0.0, [self.origin[0], self.origin[1]]) };
+        for z in la[2]..=lb[2] {
+            for y in la[1]..=lb[1] {
+                for x in la[0]..=lb[0] {
                     let h = self.heat[self.at(x, y, z)] * self.dense[self.at(x, y, z)].min(1.0);
                     sum += h;
                     cx += h * x as f32;
