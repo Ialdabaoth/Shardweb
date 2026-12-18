@@ -777,8 +777,27 @@ impl Volume {
         let origin = [mouth[0] - 5.0 * cell, mouth[1] - n[1] as f32 * cell * 0.5, 0.0];
         Ok(Volume { n, cell, origin, dense: vec![0.0; n[0] * n[1] * n[2]], heat: vec![0.0; n[0] * n[1] * n[2]], hot, smoke, time: 0.0, push: 0.0, kind: 0, marks, laid: Vec::new(), live: None, parked: false })
     }
+    /// A volume round someone standing at `at`, for spells that rise, fall or spread about their caster.
+    fn around(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<Volume, String> {
+        let mut v = Volume::new(assets, objects, [at[0], at[1], 0.0])?;
+        v.n = [44, 44, 22];
+        v.origin = [at[0] - 22.0 * v.cell, at[1] - 22.0 * v.cell, 0.0];
+        v.dense = vec![0.0; 44 * 44 * 22];
+        v.heat = vec![0.0; 44 * 44 * 22];
+        Ok(v)
+    }
     fn at(&self, x: usize, y: usize, z: usize) -> usize {
         (z * self.n[1] + y) * self.n[0] + x
+    }
+    /// The cells a source of this kind fills, about its middle `m` (in cells).
+    fn source_box(&self, kind: u8, m: [f32; 3]) -> ([usize; 3], [usize; 3]) {
+        let n = self.n;
+        let c = [(m[0].max(0.0) as usize).min(n[0] - 1), (m[1].max(0.0) as usize).min(n[1] - 1), (m[2].max(0.0) as usize).min(n[2] - 1)];
+        if kind >= 3 {
+            ([c[0].saturating_sub(8), c[1].saturating_sub(8), 0], [(c[0] + 8).min(n[0] - 1), (c[1] + 8).min(n[1] - 1), (c[2] + 2).min(n[2] - 1)])
+        } else {
+            ([c[0], c[1].saturating_sub(4), c[2].saturating_sub(4)], [c[0] + 3, c[1] + 4, c[2] + 4])
+        }
     }
     /// A field read between cells (cells' own units); nothing outside.
     fn read(&self, f: &[f32], p: [f32; 3]) -> f32 {
@@ -849,8 +868,8 @@ impl Volume {
         let (n, cell) = (self.n, self.cell);
         let m = [(mouth[0] - self.origin[0]) / cell, (mouth[1] - self.origin[1]) / cell, (mouth[2] - self.origin[2]) / cell];
         if source.is_some() {
-            let c = [(m[0].max(0.0) as usize).min(n[0] - 1), (m[1].max(0.0) as usize).min(n[1] - 1), (m[2].max(0.0) as usize).min(n[2] - 1)];
-            self.reach([c[0], c[1].saturating_sub(4), c[2].saturating_sub(4)], [c[0] + 3, c[1] + 4, c[2] + 4]);
+            let (a, b) = self.source_box(kind, m);
+            self.reach(a, b);
         }
         let Some((la, lb)) = self.live else { return };
         let (old_d, old_h) = (self.dense.clone(), self.heat.clone());
@@ -882,7 +901,45 @@ impl Volume {
                         1 => 0.0,
                         _ => -3.5 * (1.0 - 0.8 * self.push),
                     };
-                    let v = [run + churn[0], ry * fan + churn[1], rz * fan + churn[2] + lift];
+                    let mut v = [run + churn[0], ry * fan + churn[1], rz * fan + churn[2] + lift];
+                    if kind >= 3 {
+                        // round a caster: everything turns about the upright through her
+                        let (ax, ay) = (p[0] - m[0], p[1] - m[1]);
+                        let rr = (ax * ax + ay * ay).sqrt().max(0.3);
+                        let (ox, oy) = (ax / rr, ay / rr);
+                        let calm = [churn[0] * 0.4, churn[1] * 0.4, churn[2] * 0.3];
+                        v = match kind {
+                            // light: dust in a shaft, sinking slowly and easing outward at the ground
+                            3 => {
+                                let out = 2.0 + 5.0 * (1.0 - (p[2] / 4.0).min(1.0));
+                                [ox * out - oy * 2.0 + calm[0], oy * out + ox * 2.0 + calm[1], -3.0 + calm[2]]
+                            }
+                            // dark: it pours out along the ground in arms that wind as they go, and hugs it
+                            4 => {
+                                let arm = 0.55 + 0.45 * (ay.atan2(ax) * 5.0 + t * 1.3 + rr * 0.35).sin();
+                                let out = (5.0 + 20.0 * self.push) * (-rr / 16.0).exp() * arm;
+                                [ox * out - oy * 5.0 + churn[0], oy * out + ox * 5.0 + churn[1], -5.0 + churn[2] * 0.5]
+                            }
+                            // life: it rises, turning about her like a vine up a pole
+                            5 => {
+                                let turn = 11.0 * rr / (rr + 3.0);
+                                let keep = (5.5 - rr) * 0.8;
+                                [-oy * turn + ox * keep + calm[0], ox * turn + oy * keep + calm[1], 8.0 + calm[2]]
+                            }
+                            // water: up the middle while she pours, over at the top, and down all round
+                            _ => {
+                                // up in a wall round her, wheeling, while she pours; over the top and down outside
+                                let top = m[2] + 12.0;
+                                if rr < 7.2 && p[2] < top {
+                                    let keep = (5.4 - rr) * 3.0;
+                                    [ox * keep - oy * 12.0 + calm[0], oy * keep + ox * 12.0 + calm[1], 30.0 * self.push - 22.0 * (1.0 - self.push)]
+                                } else {
+                                    let over = if p[2] >= top - 2.0 { 14.0 } else { 5.0 };
+                                    [ox * over + calm[0], oy * over + calm[1], if p[2] >= top { -4.0 } else { -22.0 }]
+                                }
+                            }
+                        };
+                    }
                     let from = [p[0] - v[0] * dt, p[1] - v[1] * dt, p[2] - v[2] * dt];
                     let d = self.read(&old_d, from);
                     let h = self.read(&old_h, from);
@@ -890,7 +947,12 @@ impl Volume {
                     let (thin, cool) = match kind {
                         0 => (0.55, 0.9 + 1.6 * (1.0 - d.min(1.0))),
                         1 => (5.0, 4.0),
-                        _ => (0.5, 0.7),
+                        2 => (0.5, 0.7),
+                        3 => (1.3, 0.5),
+                        4 => (0.45, 0.9),
+                        5 => (1.0, 0.8),
+                        // (water is gone when it lands)
+                        _ => (if z == 0 { 5.0 } else { 0.7 }, 0.6),
                     };
                     self.dense[i] = d * (-dt * thin).exp();
                     self.heat[i] = h * (-dt * cool).exp();
@@ -910,9 +972,36 @@ impl Volume {
         if let Some((a, b)) = still {
             self.reach(a, b);
         }
-        if let Some(_) = source {
-            let c = [(m[0].max(0.0) as usize).min(n[0] - 1), (m[1].max(0.0) as usize).min(n[1] - 1), (m[2].max(0.0) as usize).min(n[2] - 1)];
-            self.reach([c[0], c[1].saturating_sub(4), c[2].saturating_sub(4)], [c[0] + 3, c[1] + 4, c[2] + 4]);
+        if source.is_some() && kind >= 3 {
+            let (a, b) = self.source_box(kind, m);
+            self.reach(a, b);
+            for z in a[2]..=b[2] {
+                for y in a[1]..=b[1] {
+                    for x in a[0]..=b[0] {
+                        let (ax, ay) = (x as f32 + 0.5 - m[0], y as f32 + 0.5 - m[1]);
+                        let rr = (ax * ax + ay * ay).sqrt();
+                        let flick = 0.7 + 0.3 * (t * 17.0 + (x * 3 + y * 5 + z * 7) as f32).sin();
+                        // where each kind wells up: a shaft from her halo down; a ring at her feet; the ground
+                        // under her; a spring at her feet
+                        // (life and water come up in two arms that wheel round her, so she is seen between them)
+                        let arms = ((ay.atan2(ax) * 2.0 - t * if kind == 6 { 7.0 } else { 3.0 }).sin() - 0.25).max(0.0);
+                        let much = match kind {
+                            3 => if rr > 2.0 && rr < 4.6 { 0.5 * flick } else { 0.0 },
+                            4 => if z <= 1 && rr > 2.5 && rr < 5.5 { 1.25 * flick } else { 0.0 },
+                            5 => if z <= 1 && rr > 3.5 && rr < 7.5 { 1.2 * arms * flick } else { 0.0 },
+                            _ => if z <= 2 && rr > 4.2 && rr < 6.6 { 1.5 * arms * flick } else { 0.0 },
+                        };
+                        if much > 0.0 {
+                            let i = self.at(x, y, z);
+                            self.dense[i] = self.dense[i].max(much);
+                            self.heat[i] = 1.0;
+                        }
+                    }
+                }
+            }
+        } else if let Some(_) = source {
+            let (a, b) = self.source_box(kind, m);
+            self.reach(a, b);
             // the mouth: a ball of white-hot stuff, uneven so the cone flickers
             for dz in -4i32..=4 {
                 for dy in -4i32..=4 {
@@ -929,7 +1018,7 @@ impl Volume {
                     }
                 }
             }
-            if kind != 1 {
+            if kind == 0 || kind == 2 {
                 let reach = 24.0 + (self.time * 37.0 % 5.0).floor() * 26.0;
                 let wob = ((self.time * 13.0).sin()) * (4.0 + reach * 0.08);
                 self.mark([mouth[0] + reach, mouth[1] + wob], 0.7 + reach / 110.0);
@@ -969,25 +1058,43 @@ impl Volume {
                     }
                     let p = [self.origin[0] + (x as f32 + 0.5) * self.cell, self.origin[1] + (y as f32 + 0.5) * self.cell, (z as f32 + 0.2) * self.cell];
                     let jit = [(hash(i, tick) - 0.5) * 3.0, (hash(i, tick + 99) - 0.5) * 3.0];
-                    if h > 0.14 {
+                    // what a cell shows as: a glowing cube of some paint, a puff that does not glow, or nothing
+                    let ragged = hash(i, tick / 2 + 7);
+                    let glow: Option<usize> = match self.kind {
+                        0 if h > 0.14 => Some(if h > 0.8 { 0 } else if h > 0.6 { 1 } else if h > 0.4 { 2 } else if h > 0.25 { 3 } else { 4 }),
+                        1 if h > 0.14 => Some(if h > 0.6 { 5 } else if h > 0.3 { 6 } else { 7 }),
+                        2 if h > 0.14 => Some(if h > 0.55 && d > 0.7 { 8 } else { 9 }),
+                        // light: sparse dust, gold, white where it is thickest (a shaft one can see into)
+                        3 if ragged < d * 0.18 => Some(if ragged < 0.03 { 0 } else { 10 }),
+                        // dark: a few violet glints where it wells up, the rest is shadow
+                        4 if h > 0.75 && ragged < 0.12 => Some(if ragged < 0.05 { 11 } else { 12 }),
+                        // life: motes of green and lime, thinning as they climb
+                        5 if ragged < d * 0.35 => Some(if h > 0.6 { 14 } else { 13 }),
+                        // water: a body of it, foam where it is thrown hardest
+                        6 if d > 0.55 || ragged < d * 0.8 => Some(if ragged < 0.3 { 16 } else { 15 }),
+                        _ => None,
+                    };
+                    let puff: Option<usize> = match self.kind {
+                        0 if d > 0.2 && hash(i, tick / 6 + 3) < 0.4 + d => Some((d < 0.45) as usize),
+                        2 if d > 0.2 && hash(i, tick / 6 + 3) < 0.4 + d => Some(1),
+                        4 if d > 0.16 && hash(i, tick / 6 + 3) < 0.35 + d => Some(2),
+                        _ => None,
+                    };
+                    if let Some(paint) = glow {
                         // thin flame is ragged: not every cell of it shows, and which ones changes
-                        if d < 0.5 && hash(i, tick / 2 + 7) > d * 2.2 || hi >= self.hot.len() {
+                        if self.kind < 3 && d < 0.5 && ragged > d * 2.2 || hi >= self.hot.len() {
                             continue;
                         }
                         let o = &mut scene.objects[self.hot[hi]];
                         hi += 1;
-                        o.paint = match self.kind {
-                            0 => if h > 0.8 { 0 } else if h > 0.6 { 1 } else if h > 0.4 { 2 } else if h > 0.25 { 3 } else { 4 },
-                            1 => if h > 0.6 { 5 } else if h > 0.3 { 6 } else { 7 },
-                            _ => if h > 0.55 && d > 0.7 { 8 } else { 9 },
-                        };
+                        o.paint = paint;
                         o.pos = [p[0] + jit[0], p[1] + jit[1]];
                         o.alt = p[2] * spacing;
-                        o.scale = (0.7 + 0.8 * d).min(1.6);
-                    } else if self.kind != 1 && d > 0.2 && hash(i, tick / 6 + 3) < 0.4 + d && si < self.smoke.len() {
+                        o.scale = if self.kind == 3 || self.kind == 5 { 0.6 } else { (0.7 + 0.8 * d).min(1.6) };
+                    } else if let (Some(paint), true) = (puff, si < self.smoke.len()) {
                         let o = &mut scene.objects[self.smoke[si]];
                         si += 1;
-                        o.paint = (d < 0.45 || self.kind == 2) as usize;
+                        o.paint = paint;
                         o.pos = [p[0] + jit[0], p[1] + jit[1]];
                         o.alt = p[2] * spacing;
                         o.scale = (0.8 + 1.1 * d).min(1.8);
@@ -1387,6 +1494,10 @@ struct Bless {
     spacing: f32,
     seed: u32,
     motes: Vec<[f32; 3]>,
+    /// The body of the spell: dust in a shaft of light, shadow pouring along the ground, life rising, water.
+    vol: Volume,
+    /// Only this spell (0 Bless, 1 Fear, 2 Heal, 3 Cleanse), or all four in turn.
+    only: Option<usize>,
 }
 
 impl Bless {
@@ -1417,7 +1528,9 @@ impl Bless {
         }
         let roots = (0..people::CAST_FRAMES).map(|k| people::bless_roots(&people::bless_kata(k))).collect();
         let n = petals.len();
-        Ok(Bless { at, mage, strands, floor, halo, pillar, petals, roots, t: 0.0, spacing: app::tilted(40.0).1, seed: 99, motes: vec![[0.0, 0.0, -1.0]; n] })
+        let vol = Volume::around(assets, objects, at)?;
+        let only = std::env::var("WM_SPELL").ok().and_then(|v| v.parse().ok());
+        Ok(Bless { at, mage, strands, floor, halo, pillar, petals, roots, t: 0.0, spacing: app::tilted(40.0).1, seed: 99, motes: vec![[0.0, 0.0, -1.0]; n], vol, only })
     }
     fn rnd(&mut self) -> f32 {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -1430,6 +1543,9 @@ impl Bless {
         let t = self.t % span;
         let [wake, open, blast, end] = people::CAST_TIMES;
         let at = self.at;
+        // Bless (light), Fear (dark), Heal (life), Cleanse (water), in turn (Heph 2026-12-18)
+        let spell = self.only.unwrap_or((self.t / span) as usize % 4) % 4;
+        let ring = [4, 5, 6, 7][spell];
         scene.objects[self.mage].pos = at;
         let live = t >= wake && t < end + 0.8;
         let fade = if t < end { 1.0 } else { (1.0 - (t - end) / 0.8).max(0.0) };
@@ -1454,12 +1570,12 @@ impl Bless {
         // one wide circle under her, turning slowly; a halo over her head; a pillar of rings rising between them
         let soft = power * power * (3.0 - 2.0 * power);
         let o = &mut scene.objects[self.floor];
-        o.paint = 4;
+        o.paint = ring;
         o.pos = if power > 0.0 { at } else { AWAY };
         o.scale = (0.3 + 0.8 * soft) * (1.0 + 0.5 * pour);
         o.turn = self.t * 0.5;
         let o = &mut scene.objects[self.halo];
-        o.paint = 4;
+        o.paint = ring;
         o.pos = if power > 0.0 { [focus[0], focus[1]] } else { AWAY };
         o.scale = 0.16 + 0.3 * soft + 0.1 * pour;
         o.alt = focus[2] * self.spacing;
@@ -1468,14 +1584,21 @@ impl Bless {
         for (n, &r) in self.pillar.clone().iter().enumerate() {
             let w = (n as f32 / 6.0 + self.t * 0.35).fract();
             let o = &mut scene.objects[r];
-            o.paint = 4;
+            o.paint = ring;
             o.pos = if rise > 0.0 { at } else { AWAY };
             o.alt = w * focus[2] * rise * self.spacing;
-            o.scale = (0.75 - 0.5 * w) * rise;
+            o.scale = (0.5 - 0.3 * w) * rise;
             o.turn = self.t * 0.6 + n as f32;
         }
         // a warm light that swells and never flickers
-        scene.lights.push(Light { pos: at, radius: 46.0 + 50.0 * pour, colour: [1.0, 0.92, 0.75], strength: 1.5 * power + 1.0 * pour });
+        let colour = [[1.0, 0.92, 0.75], [0.6, 0.32, 1.0], [0.62, 1.0, 0.6], [0.5, 0.8, 1.0]][spell];
+        let dim = if spell == 1 { 0.45 } else { 1.0 };
+        scene.lights.push(Light { pos: at, radius: (40.0 + 40.0 * pour) * dim, colour, strength: (0.5 * power + 0.4 * pour) * dim });
+        // the body of it, on the volume
+        let pouring = t >= blast && t < end;
+        let well = [at[0], at[1], if spell == 0 { focus[2] } else { 2.0 }];
+        self.vol.step(dt.min(0.034), 3 + spell as u8, pouring.then_some(well), well);
+        self.vol.draw(scene, self.spacing);
         // the petals
         let count = ((power * 1.5).min(1.0) * self.petals.len() as f32) as usize;
         for m in 0..self.petals.len() {
@@ -1489,7 +1612,12 @@ impl Bless {
             let d = [focus[0] - p[0], focus[1] - p[1], focus[2] - p[2]];
             let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(0.5);
             let rh = ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt().max(0.5);
-            let spent = p[2] < 0.0 || (pour < 0.05 && r < 3.0) || (pour >= 0.05 && p[2] <= 0.6 && rh > 12.0);
+            let landed = match spell {
+                2 => p[2] > 46.0,
+                1 => rh > 58.0,
+                _ => p[2] <= 0.6 && rh > 12.0,
+            };
+            let spent = p[2] < 0.0 || (pour < 0.05 && r < 3.0) || (pour >= 0.05 && landed);
             if spent {
                 if m >= count || t >= end {
                     self.motes[m] = [0.0, 0.0, -1.0];
@@ -1497,7 +1625,14 @@ impl Bless {
                     continue;
                 }
                 let a = self.rnd() * std::f32::consts::TAU;
-                p = if pour > 0.05 {
+                p = if pour > 0.05 && spell == 2 {
+                    // out of the ground round her
+                    let r0 = 7.0 + self.rnd() * 9.0;
+                    [at[0] + r0 * a.cos(), at[1] + r0 * a.sin(), 0.8]
+                } else if pour > 0.05 && spell == 1 {
+                    // from her feet
+                    [at[0] + 6.0 * a.cos(), at[1] + 6.0 * a.sin(), 1.0 + self.rnd() * 5.0]
+                } else if pour > 0.05 {
                     // out of the halo
                     [focus[0] + (self.rnd() - 0.5) * 3.0, focus[1] + (self.rnd() - 0.5) * 3.0, focus[2]]
                 } else {
@@ -1514,15 +1649,31 @@ impl Bless {
                 let dh = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.5);
                 [d[0] / r * pull - d[1] / dh * 12.0 + rock * 7.0, d[1] / r * pull + d[0] / dh * 12.0, d[2] / r * pull * 0.6 - 3.0]
             } else {
-                // the fountain: flung out from the halo, then falling slowly, rocking, all round her
                 let (ox, oy) = ((p[0] - at[0]) / rh, (p[1] - at[1]) / rh);
-                let out = 34.0 * (1.0 - (rh / 60.0).min(1.0));
-                [ox * out - oy * 8.0 + rock * 8.0, oy * out + ox * 8.0, -9.0 - 0.15 * rh]
+                match spell {
+                    // fear: ash driven out low along the ground, winding
+                    1 => [ox * 38.0 - oy * 14.0 + rock * 10.0, oy * 38.0 + ox * 14.0, (2.0 - p[2]) * 2.0 + rock * 3.0],
+                    // heal: leaves climbing round her
+                    2 => {
+                        let keep = (11.0 + 3.0 * rock - rh) * 1.5;
+                        [ox * keep - oy * 30.0, oy * keep + ox * 30.0, 13.0]
+                    }
+                    // cleanse: drops thrown up and out, falling fast
+                    3 => {
+                        let out = 30.0 * (1.0 - (rh / 40.0).min(1.0));
+                        [ox * out, oy * out, -26.0 - 0.2 * rh]
+                    }
+                    // bless: the fountain: flung out from the halo, then falling slowly, rocking, all round her
+                    _ => {
+                        let out = 34.0 * (1.0 - (rh / 60.0).min(1.0));
+                        [ox * out - oy * 8.0 + rock * 8.0, oy * out + ox * 8.0, -9.0 - 0.15 * rh]
+                    }
+                }
             };
             p = [p[0] + v[0] * dt, p[1] + v[1] * dt, (p[2] + v[2] * dt).max(0.5)];
             self.motes[m] = p;
             let o = &mut scene.objects[obj];
-            o.paint = m % 3;
+            o.paint = [m % 3, 3, if m % 4 == 0 { 2 } else { 4 }, if m % 3 == 0 { 1 } else { 5 }][spell];
             o.pos = [p[0], p[1]];
             o.alt = p[2] * self.spacing;
             o.turn = h * 6.0 + self.t * (0.6 + rock * 0.4);
@@ -2213,7 +2364,11 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             }
         }
         let first = scene.objects.len();
-        let spell = spell_parts(assets, &mut scene.objects, at)?;
+        let spell = if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
+            Caster::White(Bless::parts(assets, &mut scene.objects, [at[0] + 44.0, at[1]])?)
+        } else {
+            Caster::Black(spell_parts(assets, &mut scene.objects, at)?)
+        };
         mage = Some((spell, first, scene.objects.len(), 0.0f32));
     }
     scene.focus = centre;
@@ -2237,9 +2392,36 @@ fn wind_at(scene: &Scene, at: [f32; 2]) -> [f32; 2] {
     [dir[0] * w.strength * gust, dir[1] * w.strength * gust]
 }
 
+/// Who casts in the meadow (MEADOW_CAST): the Black Mage (1 or bm), the White Mage (wm).
+enum Caster {
+    Black(Spell),
+    White(Bless),
+}
+
+impl Caster {
+    fn step(&mut self, scene: &mut Scene, dt: f32) {
+        match self {
+            Caster::Black(s) => s.step(scene, dt),
+            Caster::White(b) => b.step(scene, dt),
+        }
+    }
+    fn at(&self) -> [f32; 2] {
+        match self {
+            Caster::Black(s) => s.at,
+            Caster::White(b) => b.at,
+        }
+    }
+    fn t(&self) -> f32 {
+        match self {
+            Caster::Black(s) => s.t,
+            Caster::White(b) => b.t,
+        }
+    }
+}
+
 struct Meadow {
     /// The Black Mage casting here: his spell, the range of objects that are his, and the height added to them.
-    mage: Option<(Spell, usize, usize, f32)>,
+    mage: Option<(Caster, usize, usize, f32)>,
     land: &'static land::Land,
     bugs: insects::Insects,
     walk: usize,
@@ -2345,17 +2527,23 @@ impl Play for Meadow {
                 scene.glow = Some(Box::default());
             }
             spell.step(scene, dt);
-            let at = spell.at;
+            let at = spell.at();
+            let white = matches!(spell, Caster::White(_));
             *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;
             for o in &mut scene.objects[*first..*last] {
                 o.alt += *base;
             }
             // the world feels it: the gathering draws the grass in round him, the blast lays it flat along its way
-            let phase = spell.t % (people::CAST_FRAMES as f32 / people::CAST_FPS);
+            let phase = spell.t() % (people::CAST_FRAMES as f32 / people::CAST_FPS);
             let times = people::CAST_TIMES;
             mobs.push(at);
             scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 14.0, strength: 0.8 });
-            if phase > times[1] && phase < times[2] {
+            if white {
+                // hers goes out all round her, gently
+                if phase >= times[2] && phase < times[3] + 0.3 {
+                    scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 30.0 + 40.0 * ((phase - times[2]) * 2.0).min(1.0), strength: -0.7 });
+                }
+            } else if phase > times[1] && phase < times[2] {
                 scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0, at[1]], radius: 34.0, strength: -0.6 });
             } else if phase >= times[2] && phase < times[3] + 0.3 {
                 let reach = ((phase - times[2]) * 5.0).min(1.0);
@@ -2366,7 +2554,8 @@ impl Play for Meadow {
                     mobs.push(p);
                 }
             }
-            self.look = [self.look[0] + (at[0] + 44.0 - self.look[0]) * (dt * 3.0).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * 3.0).min(1.0)];
+            let lead = if white { 0.0 } else { 44.0 };
+            self.look = [self.look[0] + (at[0] + lead - self.look[0]) * (dt * 3.0).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * 3.0).min(1.0)];
         }
         let l = self.land;
         let ground = |x: f32, y: f32| l.stand(x, y);

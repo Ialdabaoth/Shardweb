@@ -138,7 +138,7 @@ fn fx(id: &str, w: usize, h: usize, count: usize, frames: &[Vec<(usize, usize, u
 fn spell_fx(out: &mut Vec<Value>) {
     const A: [u8; 3] = [120, 230, 255];
     const B: [u8; 3] = [236, 252, 255];
-    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])]), ("Dust", vec![(A, [128, 116, 104]), (B, [186, 174, 156])]), ("Aura", vec![(A, [255, 70, 50]), (B, [255, 214, 120])]), ("Bless", vec![(A, [255, 226, 150]), (B, [255, 252, 236])])];
+    let swaps: Vec<(&str, Vec<([u8; 3], [u8; 3])>)> = vec![("Lightning", vec![]), ("Fire", vec![(A, [255, 140, 40]), (B, [255, 236, 150])]), ("Dust", vec![(A, [128, 116, 104]), (B, [186, 174, 156])]), ("Aura", vec![(A, [255, 70, 50]), (B, [255, 214, 120])]), ("Bless", vec![(A, [255, 226, 150]), (B, [255, 252, 236])]), ("Fear", vec![(A, [140, 78, 226]), (B, [222, 184, 255])]), ("Heal", vec![(A, [104, 226, 116]), (B, [228, 255, 190])]), ("Cleanse", vec![(A, [86, 168, 255]), (B, [222, 244, 255])])];
     // rings with marks at angle `turn`: (u, v) in a plane of n x n
     let ring = |n: usize, turn: f32| -> Vec<(usize, usize, [u8; 3])> {
         let c = (n as f32 - 1.0) * 0.5;
@@ -184,7 +184,7 @@ fn spell_fx(out: &mut Vec<Value>) {
         vec![(1, 0, 0, P), (1, 1, 0, Q), (1, 2, 0, P)],
         vec![(0, 0, 0, P), (1, 1, 0, Q), (2, 2, 0, P)],
     ];
-    fx("fx-petal", 3, 3, 1, &petal, &[("Blossom", vec![]), ("Snow", vec![(P, [200, 226, 255]), (Q, [255, 255, 255])]), ("Firefly", vec![(P, [220, 255, 120]), (Q, [255, 255, 210])])], 5, out);
+    fx("fx-petal", 3, 3, 1, &petal, &[("Blossom", vec![]), ("Snow", vec![(P, [200, 226, 255]), (Q, [255, 255, 255])]), ("Firefly", vec![(P, [220, 255, 120]), (Q, [255, 255, 210])]), ("Ash", vec![(P, [74, 46, 104]), (Q, [156, 108, 214])]), ("Leaf", vec![(P, [104, 214, 104]), (Q, [230, 255, 168])]), ("Drop", vec![(P, [112, 186, 255]), (Q, [240, 250, 255])])], 5, out);
     // a live volume's cells (main.rs Volume): a hot cell by its temperature, white to yellow, orange, red and a
     // dull ember; and smoke, which does not shine
     {
@@ -194,6 +194,8 @@ fn spell_fx(out: &mut Vec<Value>) {
             ("White", vec![]), ("Yellow", vec![(H, [255, 216, 96])]), ("Orange", vec![(H, [255, 142, 40])]), ("Red", vec![(H, [220, 62, 26])]), ("Ember", vec![(H, [132, 34, 24])]),
             ("Charge white", vec![(H, [244, 252, 255])]), ("Charge cyan", vec![(H, [120, 232, 255])]), ("Charge blue", vec![(H, [70, 130, 255])]),
             ("Frost white", vec![(H, [250, 254, 255])]), ("Frost blue", vec![(H, [170, 214, 250])]),
+            ("Gold dust", vec![(H, [255, 234, 164])]), ("Violet", vec![(H, [176, 104, 255])]), ("Violet dim", vec![(H, [100, 52, 176])]),
+            ("Leaf", vec![(H, [136, 240, 136])]), ("Lime", vec![(H, [228, 255, 170])]), ("Water", vec![(H, [104, 184, 255])]), ("Foam", vec![(H, [232, 246, 255])]),
         ], 1, out);
         const S: [u8; 3] = [64, 56, 62];
         let mut puff = Vec::new();
@@ -207,7 +209,7 @@ fn spell_fx(out: &mut Vec<Value>) {
                 }
             }
         }
-        fx("fx-smoke", 4, 4, 3, &[puff], &[("Dark", vec![]), ("Pale", vec![(S, [112, 104, 108]), ([92, 82, 88], [146, 138, 140])])], 1, out);
+        fx("fx-smoke", 4, 4, 3, &[puff], &[("Dark", vec![]), ("Pale", vec![(S, [112, 104, 108]), ([92, 82, 88], [146, 138, 140])]), ("Shadow", vec![(S, [30, 20, 46]), ([92, 82, 88], [56, 36, 82])])], 1, out);
         if let Some(o) = out.last_mut() {
             for p in o["paints"].as_array_mut().unwrap() {
                 p["emissive"] = json!([]);
