@@ -1867,7 +1867,7 @@ impl Play for Red {
 /// rather than projected casts"). One pass of her moves is all three, each on what she carries:
 /// SHIELD: "their shield grows a diamond shell that extends in a half bubble (128px diameter) that fades at the
 /// edges": crystal creeps over the board at her stomps, and at the block it swells into a faceted half bubble
-/// before her, thickest at its middle and thinning to nothing at the rim.
+/// over her (a dome: Heph, "Dome is correct"), thickest overhead and thinning to nothing at the rim.
 /// SMITE: "their sword lights on fire and then they make a melee attack": the blade catches as the shell lets
 /// go, burns through the wind-up, and the chop drags a burning crescent down to a burst where it lands.
 /// HEROISM: where her aura burned she stands in a shaft of gold.
@@ -2019,23 +2019,29 @@ impl RedCast {
         if there > 0.0 && r > 1.0 {
             // a small shell needs fewer of the points; the blow on it runs out from the middle as a white ring
             let share = ((r / Self::BUBBLE).powi(2) * 1.15).min(1.0);
+            // it starts on the board and, as it swells, comes to stand over her with its foot on the ground
+            let grown = ((r - 12.0) / (Self::BUBBLE - 12.0)).clamp(0.0, 1.0);
+            let mid = [board[0] + (pos[0] + 4.0 - board[0]) * grown, board[1] + (pos[1] - board[1]) * grown, board[2] * 0.6 * (1.0 - grown)];
             let ring = (t - hit) / 0.32;
             // one facet after another catches the light
             let glint = (self.t * 7.0) as usize % 28;
             for (j, &(d, edge, facet, rnd)) in self.gem.iter().enumerate() {
-                let z = board[2] + r * d[2];
+                // a dome over her (Heph 2026-12-18: "Dome is correct"): the stored half ball's axis stands up
+                let (up, dx, dy) = (d[0], d[1], d[2]);
+                let z = mid[2] + r * up;
                 if z < 0.5 || hash(j, 41.0) > share {
                     continue;
                 }
-                // thickest straight ahead, thinning to nothing at the rim; edges outlast the faces
-                let w = d[0];
+                // thickest overhead, thinning to nothing at the rim on the ground; edges outlast the faces
+                let w = up;
                 // (each face of the gem has its own lustre: some nearly clear, some milky)
                 let lustre = 0.15 + 0.5 * hash(facet, 71.0);
                 let keep = if edge { (w * 1.9).min(1.0) * 0.8 } else if facet == glint { 0.7 * w } else { (w * 1.5 - 0.12).clamp(0.0, 1.0) * lustre } * there;
                 if rnd > keep {
                     continue;
                 }
-                let struck = (0.0..1.3).contains(&ring) && ((1.0 - w) - ring).abs() < 0.05;
+                // (the blow lands on its front and the ring runs back over the dome)
+                let struck = (0.0..1.3).contains(&ring) && ((1.0 - dx) * 0.5 - ring).abs() < 0.035;
                 // edges, the face that is catching the light and the ring of a blow shine; the faces do not
                 let shine = struck || edge || facet == glint && rnd < 0.4 * keep;
                 let (pool, k) = if shine { (&self.rim, &mut ri) } else { (&self.shell, &mut si) };
@@ -2045,12 +2051,12 @@ impl RedCast {
                 let o = &mut scene.objects[pool[*k]];
                 *k += 1;
                 o.paint = if shine { if struck || !edge || rnd < 0.3 * keep { 8 } else if facet % 3 == 0 { 15 } else { 9 } } else { [1, 0, 1, 2, 1, 3, 0][facet % 7] };
-                o.pos = [board[0] + 1.0 + r * d[0], board[1] + r * d[1]];
+                o.pos = [mid[0] + r * dx, mid[1] + r * dy];
                 o.alt = z * self.spacing;
                 o.scale = if shine { 0.75 + 0.45 * w } else { 0.6 + 0.6 * w };
             }
             let flash = if (0.0..1.0).contains(&ring) { 1.0 - ring } else { 0.0 };
-            scene.lights.push(Light { pos: [board[0] + r * 0.4, board[1]], radius: 30.0 + r, colour: [0.7, 0.92, 1.0], strength: (0.2 + 0.2 * r / Self::BUBBLE + 1.2 * flash) * there });
+            scene.lights.push(Light { pos: [mid[0], mid[1]], radius: 30.0 + r, colour: [0.7, 0.92, 1.0], strength: (0.2 + 0.2 * r / Self::BUBBLE + 1.2 * flash) * there });
             // chips of it thrown off where the blow lands
             if (0.0..1.0).contains(&ring) {
                 for q in 0..12 {
@@ -2059,7 +2065,7 @@ impl RedCast {
                     if n < self.bits.len() {
                         let o = &mut scene.objects[self.bits[n]];
                         o.paint = 7;
-                        o.pos = [board[0] + r + dd * a.cos(), board[1] + dd * a.sin()];
+                        o.pos = [mid[0] + r + dd * a.cos(), mid[1] + dd * a.sin()];
                         o.alt = (board[2] + (hash(q, 13.0) - 0.4) * 30.0 * ring).max(1.0) * self.spacing;
                         o.scale = 0.9 * (1.0 - ring);
                         n += 1;
@@ -2225,6 +2231,308 @@ impl RedCast {
         }
         for &o in &self.aura[ai..] {
             scene.objects[o].pos = AWAY;
+        }
+    }
+}
+
+/// The Monk's magic (Heph 2026-12-18: "Flying Leap (air), Burning Fist (fire), Death Strike (death). They dont
+/// need 'circles', just particle and lighting effects"; air is the wind element). One pass of her kata is all
+/// three, each on the move that suits it:
+/// FLYING LEAP: her floating double-spin kick becomes a long leap on the wind: dust flung out where she takes
+/// off, ribbons of wind winding round her as she turns, leaves caught up in it, a ring where she comes down.
+/// BURNING FIST: her hand catches fire as she falls, trails flame into the palm strike, and the blow bursts.
+/// DEATH STRIKE: through the slow bend backwards shadow is drawn in to her foot; the snap kick cuts a black
+/// crescent, one white flash, and a ring of shadow and ash goes out from it.
+/// She leaps one way on one pass and back again on the next.
+struct MonkCast {
+    at: [f32; 2],
+    obj: usize,
+    strands: Vec<Strand>,
+    roots: Vec<[[f32; 3]; 4]>,
+    /// Right and left hands and feet in each frame of the kata.
+    points: Vec<[[f32; 3]; 4]>,
+    bits: Vec<usize>,
+    heat: Vec<usize>,
+    smoke: Vec<usize>,
+    petals: Vec<usize>,
+    /// Where her right hand and right foot have just been (world px, slices), newest first.
+    trail: [std::collections::VecDeque<[f32; 3]>; 2],
+    /// What she does to the plants this frame: (where, radius, strength).
+    forces: Vec<([f32; 2], f32, f32)>,
+    t: f32,
+    spacing: f32,
+}
+
+impl MonkCast {
+    const LEAP: f32 = 40.0;
+    fn parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f32; 2]) -> Result<MonkCast, String> {
+        use susuki::scene::{Motion, Object};
+        let mut put = |id: &str| -> Result<usize, String> {
+            let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+            objects.push(Object { tall: 1.0, def, paint: 0, pos: AWAY, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+            Ok(objects.len() - 1)
+        };
+        let obj = put("person-monk-kata")?;
+        let mut strands = Vec::new();
+        for s in 0..4 {
+            let braid = s < 2;
+            let sizes: &[f32] = if braid { &people::BRAID } else { &people::SASH };
+            let mut links = Vec::new();
+            for k in 0..sizes.len() {
+                links.push(put(&format!("person-monk-{}-{k}", if braid { "braid" } else { "sash" }))?);
+            }
+            strands.push(Strand::new(links, sizes, people::LINK_GAP, if braid { 4.6 } else { 4.2 }, if braid { 24.0 } else { 13.0 }));
+        }
+        let bits = (0..140).map(|_| put("fx-ember")).collect::<Result<Vec<_>, _>>()?;
+        let heat = (0..420).map(|_| put("fx-heat")).collect::<Result<Vec<_>, _>>()?;
+        let smoke = (0..160).map(|_| put("fx-smoke")).collect::<Result<Vec<_>, _>>()?;
+        let petals = (0..40).map(|_| put("fx-petal")).collect::<Result<Vec<_>, _>>()?;
+        let roots = (0..people::KATA_FRAMES).map(|k| people::monk_roots(&people::monk_kata(k))).collect();
+        let points = (0..people::KATA_FRAMES).map(|k| people::monk_points(&people::monk_kata(k))).collect();
+        Ok(MonkCast { at, obj, strands, roots, points, bits, heat, smoke, petals, trail: Default::default(), forces: Vec::new(), t: 0.0, spacing: app::tilted(40.0).1 })
+    }
+    /// Seconds of one pass, when in it she is, and which way she is going (1 out, -1 back).
+    fn when(&self) -> (f32, f32, f32) {
+        let span = people::KATA_FRAMES as f32 / people::KATA_FPS;
+        (span, self.t % span, if (self.t / span) as usize % 2 == 0 { 1.0 } else { -1.0 })
+    }
+    /// How far through the leap she is, 0..1.
+    fn leap(t: f32) -> f32 {
+        ((t * people::KATA_FPS - 10.0) / 12.5).clamp(0.0, 1.0)
+    }
+    /// Where she is now, and how high off the ground (slices).
+    fn pos(&self) -> ([f32; 2], f32) {
+        let (_, t, dir) = self.when();
+        let l = Self::leap(t);
+        let from = if dir > 0.0 { 0.0 } else { Self::LEAP };
+        let (_, lift) = people::kata_motion(t);
+        // (a Flying Leap goes twice as high as the kata's kick, and carries her across the ground)
+        let high = if l > 0.0 && l < 1.0 { lift * 2.2 } else { lift };
+        ([self.at[0] + from + dir * Self::LEAP * l * l * (3.0 - 2.0 * l), self.at[1]], high)
+    }
+    fn step(&mut self, scene: &mut Scene, dt: f32) {
+        use susuki::scene::Light;
+        self.t += dt;
+        let (_, t, dir) = self.when();
+        let (pos, lift) = self.pos();
+        let (spin, _) = people::kata_motion(t);
+        // she faces the way she is going
+        let turn = -dir * std::f32::consts::FRAC_PI_2 + spin;
+        let o = &mut scene.objects[self.obj];
+        o.pos = pos;
+        o.turn = turn;
+        o.alt = lift * self.spacing;
+        let f = t * people::KATA_FPS;
+        let (k, u) = (f.floor() as usize % self.roots.len(), f.fract());
+        let next = (k + 1) % self.roots.len();
+        let (sn, cs) = turn.sin_cos();
+        let world = |a: [f32; 3], b: [f32; 3]| {
+            let r = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+            [pos[0] + r[0] * cs - r[1] * sn, pos[1] + r[0] * sn + r[1] * cs, r[2] + lift]
+        };
+        let l = Self::leap(t);
+        let airborne = l > 0.0 && l < 1.0;
+        for (s, strand) in self.strands.iter_mut().enumerate() {
+            let root = world(self.roots[k][s], self.roots[next][s]);
+            // the wind she rides streams her braids and sashes out behind her
+            strand.force = if airborne { [-dir * 900.0, 0.0, 300.0] } else { [0.0; 3] };
+            strand.step(scene, root, pos, turn, self.spacing, dt);
+        }
+        let hand = world(self.points[k][0], self.points[next][0]);
+        let foot = world(self.points[k][2], self.points[next][2]);
+        for (tr, p) in self.trail.iter_mut().zip([hand, foot]) {
+            tr.push_front(p);
+            tr.truncate(16);
+        }
+        let hash = |n: usize, k: f32| ((n as f32 * 12.9898 + k * 78.233).sin() * 43758.547).fract().abs();
+        let tick = (self.t * 14.0) as usize as f32;
+        let sp = self.spacing;
+        let (mut bi, mut hi, mut si, mut pi) = (0, 0, 0, 0);
+        let pools = (self.bits.clone(), self.heat.clone(), self.smoke.clone(), self.petals.clone());
+        let mut put = |scene: &mut Scene, pool: &Vec<usize>, k: &mut usize, p: [f32; 3], paint: usize, scale: f32| {
+            if *k < pool.len() && scale > 0.06 && p[2] > 0.2 {
+                let o = &mut scene.objects[pool[*k]];
+                *k += 1;
+                o.paint = paint;
+                o.pos = [p[0], p[1]];
+                o.alt = p[2] * sp;
+                o.scale = scale;
+            }
+        };
+        self.forces.clear();
+        let tau = std::f32::consts::TAU;
+        let (t_off, t_land) = (1.0, 2.25);
+        let from = if dir > 0.0 { 0.0 } else { Self::LEAP };
+        let (start, end) = ([self.at[0] + from, self.at[1]], [self.at[0] + from + dir * Self::LEAP, self.at[1]]);
+
+        // FLYING LEAP (wind)
+        // dust and torn grass flung out in a ring where she leaves the ground and where she comes down
+        for (j, &(when, c, size)) in [(t_off, start, 1.0f32), (t_land, end, 1.25)].iter().enumerate() {
+            let v = (t - when) / 0.6;
+            if (0.0..1.0).contains(&v) {
+                let out = 1.0 - (1.0 - v) * (1.0 - v);
+                for q in 0..22 {
+                    let a = q as f32 / 22.0 * tau + hash(q, j as f32);
+                    let d = (5.0 + 24.0 * out) * size * (0.7 + 0.4 * hash(q, 3.0));
+                    put(scene, &pools.0, &mut bi, [c[0] + d * a.cos(), c[1] + d * a.sin() * 0.85, 1.0 + 7.0 * v * hash(q, 5.0)], 2, (1.0 + 1.3 * v) * (1.0 - v * v));
+                    if q % 3 == 0 {
+                        put(scene, &pools.2, &mut si, [c[0] + d * 0.8 * a.cos(), c[1] + d * 0.8 * a.sin() * 0.85, 1.5 + 5.0 * v], 1, (0.5 + 0.5 * v) * (1.0 - v));
+                    }
+                }
+                self.forces.push((c, 20.0 + 34.0 * out * size, -1.0 * (1.0 - v)));
+            }
+        }
+        if airborne {
+            // ribbons of wind winding up round her, turning as she turns, and the air under her drawn up after
+            let wide = (l * 3.14).sin().max(0.0);
+            for rib in 0..4 {
+                for j in 0..22 {
+                    let back = j as f32 / 21.0;
+                    let a = spin * 0.8 + self.t * 5.0 + rib as f32 * tau / 4.0 - back * 3.0;
+                    let r = 9.0 + 9.0 * back;
+                    let z = lift + 22.0 - 30.0 * back + 3.0 * (self.t * 6.0 + rib as f32).sin();
+                    put(scene, &pools.1, &mut hi, [pos[0] + r * a.cos() - dir * 8.0 * back, pos[1] + r * a.sin() * 0.85, z], if j < 8 { 8 } else { 16 }, (1.5 - 1.1 * back) * (0.4 + 0.6 * wide));
+                }
+            }
+            for q in 0..16 {
+                let up = (self.t * 2.2 + hash(q, 91.0)).fract();
+                let a = q as f32 * 2.4 + self.t * 4.0;
+                let r = 12.0 * (1.0 - 0.6 * up);
+                put(scene, &pools.1, &mut hi, [pos[0] + r * a.cos(), pos[1] + r * a.sin() * 0.85, up * lift.max(4.0)], 16, 0.45 * (1.0 - up) * wide);
+            }
+            // streaks torn off behind her along her way
+            for q in 0..7 {
+                let z = lift + 4.0 + 5.0 * q as f32;
+                let len = 14.0 + 16.0 * hash(q, 101.0);
+                let slide = (self.t * 3.0 + hash(q, 103.0)).fract();
+                for j in 0..8 {
+                    let back = j as f32 / 7.0;
+                    put(scene, &pools.1, &mut hi, [pos[0] - dir * (8.0 + len * (back + slide)), pos[1] + (hash(q, 105.0) - 0.5) * 16.0, z], 8, (0.9 - 0.7 * back) * (1.0 - slide) * wide);
+                }
+            }
+            // leaves and petals caught up in it
+            for q in 0..18 {
+                let a = q as f32 * 2.399 + self.t * (4.0 + hash(q, 93.0) * 2.0);
+                let r = 14.0 + 12.0 * hash(q, 95.0);
+                let z = lift * (0.2 + 0.9 * hash(q, 97.0)) + 6.0 * (self.t * 3.0 + q as f32).sin() + 6.0;
+                put(scene, &pools.3, &mut pi, [pos[0] + r * a.cos() - dir * 10.0, pos[1] + r * a.sin() * 0.85, z], if q % 3 == 0 { 0 } else { 4 }, 1.0 * wide);
+            }
+            scene.lights.push(Light { pos, radius: 60.0, colour: [0.8, 0.95, 1.0], strength: 0.45 * wide });
+            self.forces.push((pos, 30.0, -0.8 * wide));
+        }
+
+        // BURNING FIST (fire): alight from the top of the leap, into the palm strike, guttering after
+        let (t_hit, t_out) = (2.3, 3.0);
+        let lit = ((t - 1.75) / 0.3).clamp(0.0, 1.0) * (1.0 - ((t - t_out) / 0.3).clamp(0.0, 1.0));
+        if lit > 0.0 {
+            // the hand wrapped in fire, tongues licking up off it
+            for q in 0..14 {
+                let up = (self.t * (2.5 + hash(q, 7.0) * 2.0) + hash(q, 9.0)).fract();
+                let w = [(hash(q, tick) - 0.5) * 5.0, (hash(q, tick + 5.0) - 0.5) * 5.0];
+                put(scene, &pools.1, &mut hi, [hand[0] + w[0] * (1.0 - up), hand[1] + w[1] * (1.0 - up), hand[2] + 11.0 * up], [0, 1, 2, 3][((up * 4.0) as usize).min(3)], (1.5 - 1.2 * up) * lit);
+            }
+            // and the flame it drags behind it through the air
+            for (j, p) in self.trail[0].iter().enumerate().skip(1) {
+                let age = j as f32 / 16.0;
+                for q in 0..2 {
+                    let w = [(hash(j * 2 + q, tick) - 0.5) * 4.0, (hash(j * 2 + q, tick + 3.0) - 0.5) * 4.0];
+                    put(scene, &pools.1, &mut hi, [p[0] + w[0], p[1] + w[1], p[2] + 5.0 * age], if age < 0.2 { 1 } else if age < 0.5 { 2 } else if age < 0.8 { 3 } else { 4 }, (1.3 - age) * lit);
+                }
+            }
+            scene.lights.push(Light { pos: [hand[0], hand[1]], radius: 55.0, colour: [1.0, 0.6, 0.26], strength: (1.0 + 0.25 * (self.t * 17.0).sin()) * lit });
+        }
+        let v = (t - t_hit) / 0.45;
+        if (0.0..1.0).contains(&v) {
+            // the blow: a short fan of fire off the palm (it goes no further than a step), sparks, a hard light
+            let out = 1.0 - (1.0 - v) * (1.0 - v);
+            let c = [end[0] + dir * 13.0, end[1], hand[2].max(6.0)];
+            for q in 0..80 {
+                let (a, e) = ((hash(q, 51.0) - 0.5) * 2.2, (hash(q, 53.0) - 0.4) * 1.6);
+                let rr = (3.0 + 22.0 * out) * (0.3 + 0.7 * hash(q, 55.0));
+                let heat = 1.0 - v * 1.1 - rr / 44.0 + (hash(q, tick) - 0.5) * 0.25;
+                if heat > 0.0 {
+                    let paint = if heat > 0.75 { 0 } else if heat > 0.55 { 1 } else if heat > 0.35 { 2 } else if heat > 0.15 { 3 } else { 4 };
+                    put(scene, &pools.1, &mut hi, [c[0] + dir * rr * a.cos() * e.cos(), c[1] + rr * a.sin() * e.cos(), c[2] + rr * e.sin() + 7.0 * v], paint, 0.8 + 1.0 * heat);
+                }
+            }
+            for q in 0..24 {
+                let a = (hash(q, 61.0) - 0.5) * 2.6;
+                let d = (8.0 + 30.0 * hash(q, 63.0)) * out;
+                put(scene, &pools.0, &mut bi, [c[0] + dir * d * a.cos(), c[1] + d * a.sin(), (c[2] + 14.0 * hash(q, 65.0) * (4.0 * v * (1.0 - v)) - 8.0 * v).max(0.5)], 1, 1.1 * (1.0 - v));
+            }
+            for q in 0..10 {
+                put(scene, &pools.2, &mut si, [c[0] + dir * (6.0 + 12.0 * hash(q, 67.0)), c[1] + (hash(q, 69.0) - 0.5) * 16.0, c[2] + 6.0 + 22.0 * v * hash(q, 71.0)], 0, (0.6 + 1.2 * v) * (v * 3.0).min(1.0) * (1.0 - v));
+            }
+            scene.lights.push(Light { pos: [c[0], c[1]], radius: 90.0, colour: [1.0, 0.8, 0.5], strength: 2.4 * (1.0 - v) * (1.0 - v) });
+            self.forces.push(([c[0] + dir * 10.0, c[1]], 18.0 + 26.0 * out, -1.0 * (1.0 - v)));
+        }
+
+        // DEATH STRIKE (death): shadow gathers to her foot through the bend, the kick lets it go
+        let (t_draw, t_kick) = (3.0, 4.1);
+        let gather = ((t - t_draw) / 0.9).clamp(0.0, 1.0) * (1.0 - ((t - t_kick - 0.1) / 0.15).clamp(0.0, 1.0));
+        if gather > 0.0 {
+            // wisps of shadow drawn in along the ground from all round, winding as they come, up into the foot
+            for q in 0..44 {
+                let inn = (self.t * (0.7 + 0.4 * hash(q, 31.0)) + hash(q, 33.0)).fract();
+                let a = q as f32 * 2.399 + inn * 2.2;
+                let r = 44.0 * (1.0 - inn) * (1.0 - inn) + 2.0;
+                let z = 1.0 + (foot[2] - 1.0) * inn * inn * inn;
+                let p = [foot[0] + r * a.cos(), foot[1] + r * a.sin() * 0.85, z];
+                put(scene, &pools.2, &mut si, p, 2, (0.5 + 0.9 * inn) * gather);
+                if q % 4 == 0 {
+                    put(scene, &pools.1, &mut hi, [p[0], p[1], p[2] + 1.5], if inn > 0.7 { 11 } else { 12 }, 0.5 * gather);
+                }
+            }
+            // the foot itself goes dark, a violet rim to it
+            for q in 0..8 {
+                let a = q as f32 / 8.0 * tau + self.t * 5.0;
+                put(scene, &pools.2, &mut si, [foot[0] + 3.0 * a.cos(), foot[1] + 3.0 * a.sin(), foot[2] + (hash(q, tick) - 0.5) * 3.0], 2, 1.2 * gather);
+            }
+            self.forces.push((pos, 40.0, 0.0));
+        }
+        let v = (t - t_kick) / 0.7;
+        if (0.0..1.0).contains(&v) {
+            // the kick's path is cut out of the air in black, edged violet
+            for (j, p) in self.trail[1].iter().enumerate() {
+                let age = j as f32 / 16.0 + v * 0.6;
+                if age < 1.0 {
+                    put(scene, &pools.2, &mut si, *p, 2, 2.3 * (1.0 - age));
+                    put(scene, &pools.2, &mut si, [p[0], p[1], p[2] - 3.0], 2, 1.8 * (1.0 - age));
+                    put(scene, &pools.1, &mut hi, [p[0], p[1], p[2] + 2.5], if j < 3 { 11 } else { 12 }, 0.9 * (1.0 - age));
+                }
+            }
+            // one white flash at the top of it, then a ring of shadow goes out low and ash drifts down
+            let c = [pos[0] + dir * 10.0, pos[1], 20.0];
+            if v < 0.12 {
+                scene.lights.push(Light { pos: [c[0], c[1]], radius: 110.0, colour: [0.9, 0.86, 1.0], strength: 3.0 * (1.0 - v / 0.12) });
+                for q in 0..14 {
+                    let a = q as f32 / 14.0 * tau;
+                    put(scene, &pools.1, &mut hi, [c[0] + 5.0 * a.cos(), c[1], c[2] + 5.0 * a.sin()], 8, 1.4);
+                }
+            }
+            let out = 1.0 - (1.0 - v) * (1.0 - v);
+            for q in 0..56 {
+                let a = q as f32 / 56.0 * tau + hash(q, 41.0) * 0.2;
+                let d = (6.0 + 46.0 * out) * (0.85 + 0.3 * hash(q, 43.0));
+                let p = [c[0] + d * a.cos(), c[1] + d * a.sin() * 0.85, 1.5 + 5.0 * hash(q, 45.0) * (1.0 - v)];
+                put(scene, &pools.2, &mut si, p, 2, (0.9 + 1.2 * out) * (1.0 - v));
+                if q % 3 == 0 {
+                    put(scene, &pools.1, &mut hi, [p[0], p[1], p[2] + 2.0], 12, 0.7 * (1.0 - v));
+                }
+            }
+            for q in 0..22 {
+                let fall = (v * 1.3 - hash(q, 47.0) * 0.3).clamp(0.0, 1.0);
+                let a = hash(q, 49.0) * tau;
+                let d = 6.0 + 22.0 * hash(q, 57.0);
+                put(scene, &pools.3, &mut pi, [c[0] + d * a.cos() + 3.0 * (self.t * 3.0 + q as f32).sin(), c[1] + d * a.sin() * 0.85, 30.0 * (1.0 - fall) + 1.0], 3, 1.0 - fall * 0.7);
+            }
+            scene.lights.push(Light { pos: [c[0], c[1]], radius: 70.0, colour: [0.5, 0.3, 0.9], strength: 0.9 * (1.0 - v) });
+            self.forces.push(([c[0], c[1]], 16.0 + 44.0 * out, -0.9 * (1.0 - v)));
+        }
+        for (pool, used) in [(&pools.0, bi), (&pools.1, hi), (&pools.2, si), (&pools.3, pi)] {
+            for &o in &pool[used..] {
+                scene.objects[o].pos = AWAY;
+            }
         }
     }
 }
@@ -2742,7 +3050,9 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             }
         }
         let first = scene.objects.len();
-        let spell = if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "rm") {
+        let spell = if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "monk") {
+            Caster::Monk(MonkCast::parts(assets, &mut scene.objects, [at[0] + 14.0, at[1]])?)
+        } else if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "rm") {
             Caster::Red(RedCast::parts(assets, &mut scene.objects, [at[0] + 20.0, at[1]])?)
         } else if std::env::var("MEADOW_CAST").is_ok_and(|v| v == "wm") {
             Caster::White(Bless::parts(assets, &mut scene.objects, [at[0] + 44.0, at[1]])?)
@@ -2777,6 +3087,7 @@ enum Caster {
     Black(Spell),
     White(Bless),
     Red(RedCast),
+    Monk(MonkCast),
 }
 
 impl Caster {
@@ -2785,6 +3096,7 @@ impl Caster {
             Caster::Black(s) => s.step(scene, dt),
             Caster::White(b) => b.step(scene, dt),
             Caster::Red(r) => r.step(scene, dt),
+            Caster::Monk(m) => m.step(scene, dt),
         }
     }
     fn at(&self) -> [f32; 2] {
@@ -2792,6 +3104,7 @@ impl Caster {
             Caster::Black(s) => s.at,
             Caster::White(b) => b.at,
             Caster::Red(r) => r.pos(),
+            Caster::Monk(m) => m.pos().0,
         }
     }
     fn t(&self) -> f32 {
@@ -2799,6 +3112,7 @@ impl Caster {
             Caster::Black(s) => s.t,
             Caster::White(b) => b.t,
             Caster::Red(r) => r.t,
+            Caster::Monk(m) => m.t,
         }
     }
 }
@@ -2935,13 +3249,20 @@ impl Play for Meadow {
                 // the bubble presses the grass down under its rim as it swells; the blow flattens a ring where it lands
                 let (br, there) = r.bubble();
                 if there > 0.3 && br > 20.0 {
-                    scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0 + br * 0.5, at[1]], radius: br * 0.75, strength: -0.45 });
+                    scene.pushers.push(susuki::scene::Pusher { pos: at, radius: br * 1.1, strength: -0.35 });
                 }
                 if rt >= chop && rt < chop + 0.5 {
                     scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 20.0, at[1]], radius: 20.0 + 30.0 * ((rt - chop) * 4.0).min(1.0), strength: -1.0 });
                 }
                 if rt >= a0 && rt < a1 {
                     scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 46.0, strength: -0.5 });
+                }
+            } else if let Caster::Monk(m) = spell {
+                for &(p, radius, strength) in &m.forces {
+                    if strength != 0.0 {
+                        scene.pushers.push(susuki::scene::Pusher { pos: p, radius, strength });
+                    }
+                    mobs.push(p);
                 }
             } else if white {
                 // hers goes out all round her, gently
@@ -2959,7 +3280,7 @@ impl Play for Meadow {
                     mobs.push(p);
                 }
             }
-            let lead = if white { 0.0 } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
+            let lead = if white { 0.0 } else if let Caster::Monk(m) = spell { m.at[0] + MonkCast::LEAP * 0.5 - at[0] } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
             self.look = [self.look[0] + (at[0] + lead - self.look[0]) * (dt * 3.0).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * 3.0).min(1.0)];
         }
         let l = self.land;
