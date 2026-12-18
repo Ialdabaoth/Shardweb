@@ -1725,6 +1725,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
         }
         y += 4.0;
     }
+    let falls: Vec<[f32; 2]> = land.falls(4.0).iter().map(|f| f.0).collect();
     // the middle: open ground with water close by, few trees on it
     let tree_defs: Vec<usize> = ecology::TREES.iter().filter_map(|t| assets.def(t.id)).collect();
     let trees: Vec<[f32; 2]> = scene.objects.iter().filter(|o| tree_defs.contains(&o.def)).map(|o| o.pos).collect();
@@ -1754,7 +1755,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
                     }
                 }
                 let w_near = within(&water, 38.0);
-                let score = open + w_near.min(45.0) * 1.2 + (w * 0.3).min(20.0) - (w - 110.0).max(0.0) * 0.4 - t * 4.0 + t_far.min(6.0) * 3.0 - void * 12.0;
+                let score = open + w_near.min(45.0) * 1.2 + (w * 0.3).min(20.0) - (w - 110.0).max(0.0) * 0.4 - t * 4.0 + t_far.min(6.0) * 3.0 - void * 12.0 + within(&falls, 60.0).min(2.0) * 80.0;
                 if score > best.0 && dry(x, y) {
                     best = (score, [x, y]);
                 }
@@ -1827,6 +1828,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
         Ok(scene.objects.len() - 1)
     };
     let (walk, idle) = (put("person-monk-walk")?, put("person-monk-idle")?);
+    let _ = &mut put;
     let mut strands = Vec::new();
     for s in 0..4 {
         let braid = s < 2;
@@ -1860,9 +1862,25 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     if stops.len() < 2 {
         stops.push([centre[0] + 20.0, centre[1]]);
     }
+    // MEADOW_CAST=1: the Black Mage stands in the meadow and casts (Heph: "lets see how a bm's spells look in
+    // situ"); the grass is flattened along his blast, the bugs flee it, the camera stays on him
+    let mut mage = None;
+    if std::env::var("MEADOW_CAST").is_ok() {
+        let mut at = [centre[0] - 64.0, centre[1] + 34.0];
+        for k in 0..60u32 {
+            let p = [centre[0] - 64.0 + (rnd(k, 31) - 0.5) * 40.0, centre[1] + 34.0 + (rnd(k, 32) - 0.5) * 40.0];
+            if (0..6).all(|j| dry(p[0] + j as f32 * 16.0, p[1])) {
+                at = p;
+                break;
+            }
+        }
+        let first = scene.objects.len();
+        let spell = spell_parts(assets, &mut scene.objects, at)?;
+        mage = Some((spell, first, scene.objects.len(), 0.0f32));
+    }
     scene.focus = centre;
     let night = scene.day.is_some_and(|d| !(0.24..0.72).contains(&d));
-    setup.play = Some(Box::new(Meadow { land, bugs, walk, idle, strands, walk_roots, idle_roots, stops, leg: 0, pos: centre, turn: 0.0, rest: 2.0, t: 0.0, spacing, night, look: centre }));
+    setup.play = Some(Box::new(Meadow { mage, land, bugs, walk, idle, strands, walk_roots, idle_roots, stops, leg: 0, pos: centre, turn: 0.0, rest: 2.0, t: 0.0, spacing, night, look: centre }));
     setup.scale = 3.0;
     Ok(setup)
 }
@@ -1882,6 +1900,8 @@ fn wind_at(scene: &Scene, at: [f32; 2]) -> [f32; 2] {
 }
 
 struct Meadow {
+    /// The Black Mage casting here: his spell, the range of objects that are his, and the height added to them.
+    mage: Option<(Spell, usize, usize, f32)>,
     land: &'static land::Land,
     bugs: insects::Insects,
     walk: usize,
@@ -1961,11 +1981,44 @@ impl Play for Meadow {
         // the grass and flowers part round her feet
         scene.pushers.clear();
         scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 15.0, strength: 0.9 });
+        let mut mobs = vec![self.pos];
+        if let Some((spell, first, last, base)) = &mut self.mage {
+            // his spell is made on flat ground: take last frame's lift off his things, let it run, lift them all
+            // to where he stands
+            for o in &mut scene.objects[*first..*last] {
+                o.alt -= *base;
+            }
+            spell.step(scene, dt);
+            let at = spell.at;
+            *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;
+            for o in &mut scene.objects[*first..*last] {
+                o.alt += *base;
+            }
+            // the world feels it: the gathering draws the grass in round him, the blast lays it flat along its way
+            let phase = spell.t % (people::CAST_FRAMES as f32 / people::CAST_FPS);
+            let times = people::CAST_TIMES;
+            mobs.push(at);
+            scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 14.0, strength: 0.8 });
+            if phase > times[1] && phase < times[2] {
+                scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 14.0, at[1]], radius: 34.0, strength: 0.6 });
+            } else if phase >= times[2] && phase < times[3] + 0.3 {
+                let reach = ((phase - times[2]) * 5.0).min(1.0);
+                for k in 1..=5 {
+                    let p = [at[0] + 8.0 + k as f32 * 22.0 * reach, at[1]];
+                    scene.pushers.push(susuki::scene::Pusher { pos: p, radius: 20.0 + 3.0 * k as f32, strength: 1.0 });
+                    mobs.push(p);
+                }
+            }
+            self.look = [self.look[0] + (at[0] + 44.0 - self.look[0]) * (dt * 3.0).min(1.0), self.look[1] + (at[1] - self.look[1]) * (dt * 3.0).min(1.0)];
+        }
         let l = self.land;
         let ground = |x: f32, y: f32| l.stand(x, y);
-        self.bugs.update(scene, &[self.pos], &ground, self.night, dt);
+        self.bugs.update(scene, &mobs, &ground, self.night, dt);
         let ease = (dt * 1.6).min(1.0);
-        self.look = [self.look[0] + (self.pos[0] - self.look[0]) * ease, self.look[1] + (self.pos[1] - self.look[1]) * ease];
+        if self.mage.is_none() {
+            self.look = [self.look[0] + (self.pos[0] - self.look[0]) * ease, self.look[1] + (self.pos[1] - self.look[1]) * ease];
+        }
+        let alt = self.land.stand(self.look[0], self.look[1]);
         scene.focus = [self.look[0], self.look[1] - alt * self.spacing / 0.75];
     }
     fn done(&self) -> bool {
@@ -2330,15 +2383,43 @@ fn shard_view(assets: &Assets, args: &Args) -> Result<Setup, String> {
         }
     }
     for (i, (id, p)) in eco.herbs.iter().enumerate() {
+        if l.stream(p[0], p[1]) || l.water(p[0], p[1]).is_some() {
+            continue;
+        }
         let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
         objects.push(Object { tall: seeded_tall(*p), def, paint: 0, pos: *p, turn: (i as f32 * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.0 });
     }
     if let Some(def) = assets.def("tuft") {
         for (paint, p, turn, scale) in &eco.sward {
+            if l.stream(p[0], p[1]) || l.water(p[0], p[1]).is_some() {
+                continue;
+            }
             objects.push(Object { tall: seeded_tall(*p), def, paint: *paint, pos: *p, turn: *turn, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: *scale });
         }
     }
-    println!("shard {}: {:.0} x {:.0} px, balance {:?}", l.seed, world[0], world[1], l.balance);
+    // what the land grows by itself: stones along the streams and under the risers, lily pads and reeds at ponds
+    if assets.def("grown-boulder-0").is_some() {
+        for (i, (p, size, mossy)) in l.rocks().iter().enumerate() {
+            let scale = ((size * 8.0).round() / 8.0).max(0.25);
+            let def = assets.def(&format!("grown-{}-{}", if *mossy { "mossrock" } else { "boulder" }, i % 3)).unwrap();
+            objects.push(Object { tall: 1.0, def, paint: 0, pos: *p, turn: (i as f32 * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale });
+        }
+    }
+    let (pads, reeds) = l.pond_life();
+    if let Some(def) = assets.def("fx-lily") {
+        for (i, (p, w, paint)) in pads.iter().enumerate() {
+            objects.push(Object { tall: 1.0, def, paint: *paint as usize, pos: *p, turn: (i as f32 * 2.399) % 6.283, alt: (w.floor() + 0.5) * spacing, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+        }
+    }
+    if let Some(def) = assets.def("grass") {
+        for (i, p) in reeds.iter().enumerate() {
+            if l.top(p[0], p[1]) > 0.0 && l.water(p[0], p[1]).is_none() {
+                objects.push(Object { tall: seeded_tall(*p), def, paint: 2 * (i % 3 == 0) as usize, pos: *p, turn: (i as f32 * 2.399) % 6.283, alt: l.stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: None, flash: 0.0, solid: None, scale: 1.25 });
+            }
+        }
+    }
+    println!("falls at {:?}", l.falls(4.0));
+    println!("shard {}: {:.0} x {:.0} px, balance {:?}; {} falls, {} lily pads, {} reeds", l.seed, world[0], world[1], l.balance, l.falls(4.0).len(), pads.len(), reeds.len());
     let mut scene = Scene::new(objects, world, None, susuki::effects::Effects::new(&assets.sprites));
     scene.terrain = Some(l.terrain(&assets.ramps, Some(&eco.floor_light)));
     scene.day = Some(std::env::var("DAY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.42));

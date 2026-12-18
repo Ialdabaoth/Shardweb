@@ -85,7 +85,159 @@ impl Land {
             l.stage[i] = b[o + 13];
             l.tree[i] = b[o + 14];
         }
+        // a stream is wider than one tile: its bed takes in the tiles beside it (not lake, not the shard's rim)
+        let narrow = l.flags.clone();
+        for y in 1..h as i32 - 1 {
+            for x in 1..w as i32 - 1 {
+                let i = y as usize * w + x as usize;
+                let beside = [(1, 0), (0, 1)].iter().any(|(dx, dy)| narrow[(y - dy) as usize * w + (x - dx) as usize] & 2 != 0);
+                let rim = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| narrow[(y + dy) as usize * w + (x + dx) as usize] & 1 == 0);
+                if beside && narrow[i] & 1 != 0 && l.lake[i] <= 0.0 && !rim {
+                    l.flags[i] |= 2;
+                }
+            }
+        }
+        if std::env::var("LEDGES").map_or(true, |v| v != "0") {
+            l.ledges();
+        }
         Ok(l)
+    }
+
+    /// Smooth noise 0..1 over the tiles, one lump every `cell` tiles.
+    fn lumps(&self, x: f32, y: f32, cell: f32, salt: u32) -> f32 {
+        let (fx, fy) = (x / cell, y / cell);
+        let (x0, y0) = (fx.floor(), fy.floor());
+        let (tx, ty) = (fx - x0, fy - y0);
+        let (ux, uy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+        let at = |dx: i32, dy: i32| hash(x0 as i32 + dx, y0 as i32 + dy, self.seed.wrapping_add(salt));
+        (at(0, 0) * (1.0 - ux) + at(1, 0) * ux) * (1.0 - uy) + (at(0, 1) * (1.0 - ux) + at(1, 1) * ux) * uy
+    }
+
+    /// Hard rock (Heph 2026-12-18: waterfalls, rock outcroppings "without having to curate them"): where the seed
+    /// puts resistant strata the land wears down in steps, flat benches with steep risers between, so cliffs,
+    /// outcrops and (where a stream crosses a riser) waterfalls have their places. Lakes and their shores are left.
+    fn ledges(&mut self) {
+        const STEP: f32 = 0.19;
+        let old = self.height.clone();
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let i = y as usize * self.w + x as usize;
+                if !self.land(i) {
+                    continue;
+                }
+                let mut lake = false;
+                for dy in -2..=2 {
+                    for dx in -2..=2 {
+                        lake |= self.tile(x + dx, y + dy).is_some_and(|j| self.lake[j] > 0.0);
+                    }
+                }
+                if lake {
+                    continue;
+                }
+                let hard = self.lumps(x as f32, y as f32, 26.0, 41) * 0.7 + self.lumps(x as f32, y as f32, 9.0, 42) * 0.3;
+                let k = ((hard - 0.36) / 0.2).clamp(0.0, 1.0);
+                let k = k * k * (3.0 - 2.0 * k) * 0.92;
+                let q = old[i] / STEP;
+                // a stream cuts straight over the lip (a fall); elsewhere the riser is steep but has a foot
+                let r = if self.flags[i] & 2 != 0 { 0.0 } else { ((q.fract() - 0.9) / 0.1).clamp(0.0, 1.0) };
+                let stepped = (q.floor() + r * r * (3.0 - 2.0 * r)) * STEP;
+                self.height[i] = (old[i] + (stepped - old[i]) * k).max(0.02);
+            }
+        }
+    }
+
+    /// Where a stream falls: it steps down at least `drop` slices to the next stream or lake tile. World px of
+    /// the lip, and the drop in slices.
+    pub fn falls(&self, drop: f32) -> Vec<([f32; 2], f32)> {
+        let mut out = Vec::new();
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let i = y as usize * self.w + x as usize;
+                if self.flags[i] & 2 == 0 {
+                    continue;
+                }
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some(j) = self.tile(x + dx, y + dy) else { continue };
+                    let d = (self.height[i] - self.height[j]) * self.hs;
+                    if (self.flags[j] & 2 != 0 || self.lake[j] > 0.0) && d >= drop {
+                        out.push(([(x as f32 + 0.5 + dx as f32 * 0.5) * self.tile, (y as f32 + 0.5 + dy as f32 * 0.5) * self.tile], d));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Stones, where the land itself puts them: lining the streams (the water carries off the soil and leaves
+    /// them), fallen at the foot of every riser (scree), and standing out where soil is thin on a slope. World
+    /// px, size (1: the drawn rock), mossy or not.
+    pub fn rocks(&self) -> Vec<([f32; 2], f32, bool)> {
+        let mut out = Vec::new();
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let i = y as usize * self.w + x as usize;
+                if !self.land(i) || self.lake[i] > 0.0 || self.flags[i] & 2 != 0 {
+                    continue;
+                }
+                let (mut bank, mut above, mut slope) = (false, 0.0f32, 0.0f32);
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some(j) = self.tile(x + dx, y + dy) else { continue };
+                    if !self.land(j) {
+                        continue;
+                    }
+                    bank |= self.flags[j] & 2 != 0;
+                    above = above.max((self.height[j] - self.height[i]) * self.hs);
+                    slope = slope.max(((self.height[j] - self.height[i]) * self.hs).abs());
+                }
+                let r = hash(x, y, self.seed + 61);
+                let size = if bank && r < 0.55 {
+                    0.3 + 0.35 * hash(x, y, self.seed + 62)
+                } else if above >= 4.0 && r < 0.32 {
+                    0.5 + 0.9 * hash(x, y, self.seed + 62).powi(2)
+                } else if slope > 1.6 && self.soil[i] < 0.2 && r < 0.2 {
+                    0.6 + 0.8 * hash(x, y, self.seed + 62)
+                } else {
+                    continue;
+                };
+                let p = [(x as f32 + 0.15 + 0.7 * hash(x, y, self.seed + 63)) * self.tile, (y as f32 + 0.15 + 0.7 * hash(x, y, self.seed + 64)) * self.tile];
+                out.push((p, size, self.wet[i] > 0.55 || bank && r < 0.2));
+            }
+        }
+        out
+    }
+
+    /// Lily pads on still shallow water in the sun, and reeds on the shore beside it. Pads: world px, the water's
+    /// surface in slices, whether in flower. Reeds: world px.
+    pub fn pond_life(&self) -> (Vec<([f32; 2], f32, u8)>, Vec<[f32; 2]>) {
+        let (mut pads, mut reeds) = (Vec::new(), Vec::new());
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let i = y as usize * self.w + x as usize;
+                if !self.land(i) {
+                    continue;
+                }
+                let shore = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| self.tile(x + dx, y + dy).is_some_and(|j| self.lake[j] > 0.0));
+                if self.lake[i] > 0.0 {
+                    // thick in the shallows and the quiet corners, thinning toward deep open water
+                    let shallow = (1.0 - self.lake[i] * self.hs / 5.0).clamp(0.15, 1.0);
+                    let patch = self.lumps(x as f32, y as f32, 5.0, 71);
+                    for k in 0..3 {
+                        if hash(x * 3 + k, y, self.seed + 72) < 0.55 * shallow * (0.3 + patch) * self.warm[i].max(0.3) {
+                            let p = [(x as f32 + hash(x * 3 + k, y, self.seed + 73)) * self.tile, (y as f32 + hash(x * 3 + k, y, self.seed + 74)) * self.tile];
+                            if let Some(w) = self.water(p[0], p[1]) {
+                                let flower = hash(x * 3 + k, y, self.seed + 75);
+                                pads.push((p, w, if flower < 0.14 { 1 } else if flower < 0.24 { 2 } else { 0 }));
+                            }
+                        }
+                    }
+                } else if shore && self.flags[i] & 2 == 0 && hash(x, y, self.seed + 76) < 0.3 {
+                    for k in 0..1 {
+                        reeds.push([(x as f32 + hash(x * 2 + k, y, self.seed + 77)) * self.tile, (y as f32 + hash(x * 2 + k, y, self.seed + 78)) * self.tile]);
+                    }
+                }
+            }
+        }
+        (pads, reeds)
     }
 
     pub fn world(&self) -> [f32; 2] {

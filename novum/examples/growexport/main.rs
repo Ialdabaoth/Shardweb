@@ -185,6 +185,34 @@ fn spell_fx(out: &mut Vec<Value>) {
         vec![(0, 0, 0, P), (1, 1, 0, Q), (2, 2, 0, P)],
     ];
     fx("fx-petal", 3, 3, 1, &petal, &[("Blossom", vec![]), ("Snow", vec![(P, [200, 226, 255]), (Q, [255, 255, 255])]), ("Firefly", vec![(P, [220, 255, 120]), (Q, [255, 255, 210])])], 5, out);
+    // a lily pad lying on the water (land.rs pond_life): a round leaf with its notch; in flower, pink or white
+    {
+        const D: [u8; 3] = [38, 118, 72];
+        const L: [u8; 3] = [84, 170, 86];
+        const F: [u8; 3] = [246, 150, 190];
+        const G: [u8; 3] = [255, 226, 240];
+        let mut v = Vec::new();
+        for y in 0..7usize {
+            for x in 0..7usize {
+                let (dx, dy) = (x as f32 - 3.0, y as f32 - 3.0);
+                let r = (dx * dx + dy * dy).sqrt();
+                let notch = dx > 0.4 && dy.abs() < dx * 0.45;
+                if r < 3.3 && !notch {
+                    v.push((x, y, 0, if r > 2.3 || (x + y) % 3 == 0 { D } else { L }));
+                }
+            }
+        }
+        for (x, y, c) in [(2usize, 3usize, F), (3, 2, F), (2, 2, G), (3, 3, F)] {
+            v.push((x, y, 1, c));
+        }
+        fx("fx-lily", 7, 7, 2, &[v], &[("Pad", vec![(F, L), (G, L)]), ("Pink", vec![]), ("White", vec![(F, [250, 250, 240]), (G, [255, 232, 120])])], 1, out);
+        if let Some(o) = out.last_mut() {
+            for p in o["paints"].as_array_mut().unwrap() {
+                p["emissive"] = json!([]);
+            }
+            o["shadowSlice"] = json!(1000);
+        }
+    }
 }
 
 fn bugs(out: &mut Vec<Value>) {
@@ -234,6 +262,62 @@ fn half_height(s: &Sheet) -> Sheet {
         }
     }
     out
+}
+
+/// Boulders (land.rs rocks): a few lumps run together and cut in facets, warm pale stone lit by its normals; the
+/// mossy ones green wherever they face up.
+fn boulders(out: &mut Vec<Value>) {
+    const STONE: [[u8; 3]; 4] = [[66, 54, 66], [128, 108, 104], [190, 168, 146], [236, 222, 196]];
+    const MOSSY: [[u8; 3]; 4] = [[30, 66, 58], [58, 112, 60], [104, 158, 66], [164, 200, 92]];
+    for shape in 0..3i32 {
+        for mossy in [false, true] {
+            let (w, count) = (24usize, 15usize);
+            let mut s = Sheet::new(w, w, count);
+            let h = |k: i32| novum_hash(shape, k);
+            let lumps: Vec<([f32; 3], [f32; 3])> = (0..4).map(|k| {
+                let c = [12.0 + (h(k * 5) - 0.5) * 9.0, 12.0 + (h(k * 5 + 1) - 0.5) * 9.0, 2.0 + h(k * 5 + 2) * 3.5];
+                let r = [4.0 + h(k * 5 + 3) * 4.0, 4.0 + h(k * 5 + 4) * 4.0, 4.0 + h(k * 5 + 2) * 5.0];
+                (c, r)
+            }).collect();
+            let field = |p: [f32; 3]| -> f32 {
+                let mut best = f32::MAX;
+                for (c, r) in &lumps {
+                    // between a ball and a box: blocky lumps
+                    let d = [((p[0] - c[0]) / r[0]).abs(), ((p[1] - c[1]) / r[1]).abs(), ((p[2] - c[2]) / r[2]).abs()];
+                    let v = (d[0].powi(4) + d[1].powi(4) + d[2].powi(4)).powf(0.25) - 1.0;
+                    best = best.min(v * r[0].min(r[1]).min(r[2]));
+                }
+                best
+            };
+            for z in 0..count as i32 {
+                for y in 0..w as i32 {
+                    for x in 0..w as i32 {
+                        let p = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
+                        if field(p) > 0.0 {
+                            continue;
+                        }
+                        let e = 0.8;
+                        let g = [field([p[0] + e, p[1], p[2]]) - field([p[0] - e, p[1], p[2]]), field([p[0], p[1] + e, p[2]]) - field([p[0], p[1] - e, p[2]]), field([p[0], p[1], p[2] + e]) - field([p[0], p[1], p[2] - e])];
+                        // facets: the normal snapped to a few directions
+                        let n = grow::unit([(g[0] * 2.2).round(), (g[1] * 2.2).round(), (g[2] * 2.2).round() + 0.01]);
+                        let grain = (novum_hash(x * 31 + z * 7, y * 17 + shape) - 0.5) * 0.12;
+                        let up = n[2] > 0.55 && novum_hash(x / 2 + shape * 9, y / 2 + z) < 0.8;
+                        let ramp = if mossy && up { &MOSSY } else { &STONE };
+                        s.set_lit(z, x, y, ramp, n, grow::lit_std(n, grow::LIGHT) + grain);
+                    }
+                }
+            }
+            save(&format!("{}-{shape}", if mossy { "mossrock" } else { "boulder" }), &s, 0.0, None, out);
+        }
+    }
+}
+
+fn novum_hash(a: i32, b: i32) -> f32 {
+    let mut h = (a as u32).wrapping_mul(0x9E37_79B9) ^ (b as u32).wrapping_mul(0x85EB_CA6B) ^ 0x1234_5678;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65536.0
 }
 
 fn main() {
@@ -303,6 +387,7 @@ fn main() {
         out.last_mut().unwrap()["shadowSlice"] = json!(1000);
     }
     spell_fx(&mut out);
+    boulders(&mut out);
     // the Monk's idle with braids and sashes left off, for the spring chains
     let n = people::stance_frames("monk");
     person("monk-walk", &(0..8).map(|k| people::grounded(&people::person(&people::MONK, &people::gait(k, &people::GRACE), &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), 8, &glow, &mut out);

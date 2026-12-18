@@ -152,10 +152,23 @@ fn fs(in: Out) -> Targets {
   let e = clamp(oct_encode(m) * 0.5 + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
   let q = vec2<u32>(e * 254.0 + 0.5) + 1u;
   // a speckle of brighter and darker, as the painted ground has
-  var bias_f = 128.0 + (hash(floor(at * 0.5)) - 0.5) * 22.0;
+  // painted ground (Heph's reference: calm colour in slow drifts, a fine grain, no speckle): big soft patches of
+  // lighter and darker, smaller ones inside them, and only a breath of grain to feather their edges
+  var bias_f = 128.0 + (vn(at / 47.0) - 0.5) * 46.0 + (vn(at / 13.0 + 9.0) - 0.5) * 22.0 + (hash(floor(at)) - 0.5) * 9.0;
   // Water moves: long ripples stretched along the flow and carried down it, darker where it is deep, white flecks
   // of sun riding the current and winking, foam where it meets the bank. A stream runs downhill; a lake drifts.
   let stream = !water && cover.w == 1u && hs.x - hit < 1.5;
+  // a stream going over a riser falls: white water in streaks racing down the rock
+  if (!water && cover.w == 1u && !stream) {
+    ramp = cover.z;
+    n = vec3<f32>(0.0, 0.0, 1.0);
+    let w0 = floor(at);
+    let across = w0.x * 0.8 + w0.y * 0.6;
+    let down = hit + g.wind.w * 34.0;
+    let f1 = vn(vec2<f32>(across / 1.7, down / 10.0));
+    let f2 = vn(vec2<f32>(across / 0.9 + 5.0, down / 5.0));
+    bias_f = 176.0 + (f1 * 0.6 + f2 * 0.4 - 0.5) * 170.0;
+  }
   if (water || stream) {
     ramp = cover.z;
     n = vec3<f32>(0.0, 0.0, 1.0);
@@ -187,6 +200,11 @@ fn fs(in: Out) -> Targets {
       bank = !stream_at(w0 + vec2<f32>(e, 0.0)) || !stream_at(w0 - vec2<f32>(e, 0.0)) || !stream_at(w0 + vec2<f32>(0.0, e)) || !stream_at(w0 - vec2<f32>(0.0, e));
     }
     if (bank && n1 + n2 * 0.5 > 0.9) { bias_f = 255.0; }
+    // under a fall the water boils white, thinning downstream
+    if (stream) {
+      let above = max(heights(w0 - dir * 5.0).x, heights(w0 - dir * 10.0).x) - hs.x;
+      if (above > 3.0 && n2 + n1 * 0.4 > 0.42) { bias_f = 255.0; }
+    }
   }
   let bias = u32(clamp(bias_f, 1.0, 255.0));
   var out: Targets;
