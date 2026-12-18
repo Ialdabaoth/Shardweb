@@ -567,6 +567,9 @@ fn light(pos: vec4<f32>, fx: bool) -> vec4<f32> {
         } else {
           out = mix(out, plain * (lit_by / share) * 1.12, a);
         }
+        // light that is added, not only daylight given back: a fire or a spell brightens what is near it even at
+        // noon, in its own colour (Heph 2026-12-18: "emission that actually affects the local lighting")
+        out = min(out + plain * lit_by * 0.6 + lit_by * 14.0, vec3<f32>(255.0));
       }
     }
   }

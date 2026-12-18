@@ -724,10 +724,266 @@ fn spell_parts(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, at: [f
     let roots: Vec<[[f32; 3]; 5]> = (0..people::CAST_FRAMES).map(|k| people::mage_roots(&people::cast_kata(k, false))).collect();
     let spacing = app::tilted(40.0).1;
     let motes = vec![[[0.0f32; 3]; 4]; MOTES];
-    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new() })
+    let fire = Volume::new(assets, objects, [at[0] + 14.0, at[1], AXIS_Z])?;
+    Ok(Spell { at, mages, strands, floors, rings, sparks, embers, roots, t: 0.0, spacing, seed: 7, motes, ribbon: Vec::new(), fire })
 }
 
 const AWAY: [f32; 2] = [-900.0, -900.0];
+
+/// A live volume (Heph 2026-12-18: explosions "will need volumetrics and temperature/emission overlay tricks";
+/// "hot works for fire, charge for lightning, blizzard density for ice"): a small grid fixed in the world, each
+/// cell holding how much stuff is there and how intense it is. Every step the stuff is carried along by a flow
+/// (the blast's cone, the rise of what is hot, a slow churn), thins and cools; each cell that holds enough is drawn
+/// as a little cube whose colour is its intensity: white-hot at the heart, yellow, orange, red, then smoke that
+/// does not shine and drifts off. The hot cubes shine (the glow picture), so the lens blooms them.
+struct Volume {
+    n: [usize; 3],
+    /// Px a cell is across (and slices it is high).
+    cell: f32,
+    /// World px (z in slices) of the corner of cell 0, 0, 0.
+    origin: [f32; 3],
+    dense: Vec<f32>,
+    heat: Vec<f32>,
+    hot: Vec<usize>,
+    smoke: Vec<usize>,
+    time: f32,
+    /// How hard the blast still drives the flow, 0..1.
+    push: f32,
+    /// What the intensity means: 0 heat (fire), 1 charge (lightning), 2 cold (a blizzard).
+    kind: u8,
+    marks: Vec<usize>,
+    /// Marks laid this cast: where (world px), how big, how old (s).
+    laid: Vec<([f32; 2], f32, f32, u8)>,
+}
+
+impl Volume {
+    fn new(assets: &Assets, objects: &mut Vec<susuki::scene::Object>, mouth: [f32; 3]) -> Result<Volume, String> {
+        use susuki::scene::{Motion, Object};
+        let n = [58usize, 26, 20];
+        let cell = 3.0;
+        let mut put = |id: &str| -> Result<usize, String> {
+            let def = assets.def(id).ok_or_else(|| format!("no object {id}: run cargo run --release --example growexport"))?;
+            objects.push(Object { tall: 1.0, def, paint: 0, pos: AWAY, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Still, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
+            Ok(objects.len() - 1)
+        };
+        let hot = (0..1500).map(|_| put("fx-heat")).collect::<Result<Vec<_>, _>>()?;
+        let smoke = (0..600).map(|_| put("fx-smoke")).collect::<Result<Vec<_>, _>>()?;
+        let marks = (0..10).map(|_| put("fx-mark")).collect::<Result<Vec<_>, _>>()?;
+        let origin = [mouth[0] - 5.0 * cell, mouth[1] - n[1] as f32 * cell * 0.5, 0.0];
+        Ok(Volume { n, cell, origin, dense: vec![0.0; n[0] * n[1] * n[2]], heat: vec![0.0; n[0] * n[1] * n[2]], hot, smoke, time: 0.0, push: 0.0, kind: 0, marks, laid: Vec::new() })
+    }
+    fn at(&self, x: usize, y: usize, z: usize) -> usize {
+        (z * self.n[1] + y) * self.n[0] + x
+    }
+    /// A field read between cells (cells' own units); nothing outside.
+    fn read(&self, f: &[f32], p: [f32; 3]) -> f32 {
+        let q = [p[0] - 0.5, p[1] - 0.5, p[2] - 0.5];
+        let c = [q[0].floor(), q[1].floor(), q[2].floor()];
+        let t = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+        let mut sum = 0.0;
+        for k in 0..8 {
+            let (dx, dy, dz) = (k & 1, k >> 1 & 1, k >> 2);
+            let (x, y, z) = (c[0] as i32 + dx as i32, c[1] as i32 + dy as i32, c[2] as i32 + dz as i32);
+            if x < 0 || y < 0 || z < 0 || x >= self.n[0] as i32 || y >= self.n[1] as i32 || z >= self.n[2] as i32 {
+                continue;
+            }
+            let w = (if dx == 1 { t[0] } else { 1.0 - t[0] }) * (if dy == 1 { t[1] } else { 1.0 - t[1] }) * (if dz == 1 { t[2] } else { 1.0 - t[2] });
+            sum += f[self.at(x as usize, y as usize, z as usize)] * w;
+        }
+        sum
+    }
+    /// One step. `source`: the blast's mouth (world px, z slices) while it is firing along +x.
+    fn become_kind(&mut self, kind: u8) {
+        self.kind = kind;
+        self.dense.iter_mut().for_each(|d| *d = 0.0);
+        self.heat.iter_mut().for_each(|d| *d = 0.0);
+    }
+    /// Charge left in the air where a bolt passed (world px, z slices).
+    fn charge(&mut self, p: [f32; 3], much: f32) {
+        if self.kind != 1 {
+            self.become_kind(1);
+        }
+        let c = [(p[0] - self.origin[0]) / self.cell, (p[1] - self.origin[1]) / self.cell, (p[2] - self.origin[2]) / self.cell];
+        if c[0] < 0.0 || c[1] < 0.0 || c[2] < 0.0 || c[0] >= self.n[0] as f32 || c[1] >= self.n[1] as f32 || c[2] >= self.n[2] as f32 {
+            return;
+        }
+        let i = self.at(c[0] as usize, c[1] as usize, c[2] as usize);
+        self.dense[i] = self.dense[i].max(much);
+        self.heat[i] = 1.0;
+    }
+    /// A mark on the ground, unless one lies near already.
+    fn mark(&mut self, at: [f32; 2], size: f32) {
+        if std::env::var("MARKS").is_err() && self.laid.len() < self.marks.len() && self.laid.iter().all(|m| (m.0[0] - at[0]).powi(2) + (m.0[1] - at[1]).powi(2) > 196.0) {
+            self.laid.push((at, size, 0.0, self.kind));
+        }
+    }
+    fn step(&mut self, dt: f32, kind: u8, source: Option<[f32; 3]>, mouth: [f32; 3]) {
+        // the last spell's smoke hangs on until the next one is let go
+        if kind != self.kind && source.is_some() {
+            self.become_kind(kind);
+        }
+        let kind = self.kind;
+        for m in &mut self.laid {
+            m.2 += dt;
+        }
+        self.laid.retain(|m| m.2 < 9.0);
+        self.time += dt;
+        self.push = if source.is_some() { 1.0 } else { self.push * (-dt * 2.2).exp() };
+        let (n, cell) = (self.n, self.cell);
+        let m = [(mouth[0] - self.origin[0]) / cell, (mouth[1] - self.origin[1]) / cell, (mouth[2] - self.origin[2]) / cell];
+        let (old_d, old_h) = (self.dense.clone(), self.heat.clone());
+        let t = self.time;
+        for z in 0..n[2] {
+            for y in 0..n[1] {
+                for x in 0..n[0] {
+                    let p = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
+                    let i = self.at(x, y, z);
+                    let hot = old_h[i];
+                    // the flow here, in cells a second: the blast down its cone and fanning out of it, the hot
+                    // rising, everything churning
+                    let ahead = (p[0] - m[0]).max(0.0);
+                    let (ry, rz) = (p[1] - m[1], p[2] - m[2]);
+                    let r = (ry * ry + rz * rz).sqrt();
+                    let cone = 3.0 + 0.26 * ahead;
+                    let inside = (2.2 * (1.0 - r / (cone * 1.7))).clamp(0.0, 1.0);
+                    let run = self.push * if kind == 2 { 44.0 } else { 56.0 } * inside * (-ahead / 60.0).exp().max(0.15);
+                    let fan = run * 0.3 / (ahead + 4.0);
+                    let churn = [
+                        2.4 * (p[1] * 0.7 + t * 3.1).sin() * (p[2] * 0.5 - t * 2.0).cos(),
+                        3.0 * (p[0] * 0.45 + t * 2.3 + p[2] * 0.6).sin(),
+                        2.6 * (p[0] * 0.38 - t * 2.9 + p[1] * 0.55).cos(),
+                    ];
+                    // fire rises once the blast lets go of it; cold sinks and spreads; charge just shivers
+                    let lift = match kind {
+                        0 => (9.0 * hot + 1.2) * (1.0 - 0.85 * self.push),
+                        1 => 0.0,
+                        _ => -3.5 * (1.0 - 0.8 * self.push),
+                    };
+                    let v = [run + churn[0], ry * fan + churn[1], rz * fan + churn[2] + lift];
+                    let from = [p[0] - v[0] * dt, p[1] - v[1] * dt, p[2] - v[2] * dt];
+                    let d = self.read(&old_d, from);
+                    let h = self.read(&old_h, from);
+                    // it thins, and cools faster where it is thin (the edges go red, then dark)
+                    let (thin, cool) = match kind {
+                        0 => (0.55, 0.9 + 1.6 * (1.0 - d.min(1.0))),
+                        1 => (5.0, 4.0),
+                        _ => (0.5, 0.7),
+                    };
+                    self.dense[i] = d * (-dt * thin).exp();
+                    self.heat[i] = h * (-dt * cool).exp();
+                }
+            }
+        }
+        if let Some(_) = source {
+            // the mouth: a ball of white-hot stuff, uneven so the cone flickers
+            for dz in -4i32..=4 {
+                for dy in -4i32..=4 {
+                    for dx in 0i32..=3 {
+                        let (x, y, z) = (m[0] as i32 + dx, m[1] as i32 + dy, m[2] as i32 + dz);
+                        let r = ((dy * dy + dz * dz) as f32).sqrt();
+                        if r > 4.2 || x < 0 || y < 0 || z < 0 || x >= n[0] as i32 || y >= n[1] as i32 || z >= n[2] as i32 {
+                            continue;
+                        }
+                        let i = self.at(x as usize, y as usize, z as usize);
+                        let flick = 0.75 + 0.25 * ((t * 23.0 + (dy * 3 + dz * 5) as f32).sin());
+                        self.dense[i] = self.dense[i].max((1.3 - r * 0.16) * flick);
+                        self.heat[i] = 1.0;
+                    }
+                }
+            }
+            if kind != 1 {
+                let reach = 24.0 + (self.time * 37.0 % 5.0).floor() * 26.0;
+                let wob = ((self.time * 13.0).sin()) * (4.0 + reach * 0.08);
+                self.mark([mouth[0] + reach, mouth[1] + wob], 0.7 + reach / 110.0);
+            }
+        }
+    }
+    /// Shows the volume: `kind` 0 fire. Cells too thin to see are left out, and the pools are shared out from
+    /// the densest down if there are more cells than cubes.
+    fn draw(&self, scene: &mut Scene, spacing: f32) {
+        let (mut hi, mut si) = (0, 0);
+        let hash = |a: usize, s: u32| -> f32 {
+            let mut h = (a as u32).wrapping_mul(0x9E37_79B9) ^ s.wrapping_mul(0x85EB_CA6B);
+            h ^= h >> 15;
+            h = h.wrapping_mul(0x2C1B_3C6D);
+            h ^= h >> 12;
+            (h & 0xFFFF) as f32 / 65536.0
+        };
+        let tick = (self.time * 12.0) as u32;
+        for z in 0..self.n[2] {
+            for y in 0..self.n[1] {
+                for x in 0..self.n[0] {
+                    let i = self.at(x, y, z);
+                    let (d, h) = (self.dense[i], self.heat[i]);
+                    if d < 0.14 {
+                        continue;
+                    }
+                    let p = [self.origin[0] + (x as f32 + 0.5) * self.cell, self.origin[1] + (y as f32 + 0.5) * self.cell, (z as f32 + 0.2) * self.cell];
+                    let jit = [(hash(i, tick) - 0.5) * 3.0, (hash(i, tick + 99) - 0.5) * 3.0];
+                    if h > 0.14 {
+                        // thin flame is ragged: not every cell of it shows, and which ones changes
+                        if d < 0.5 && hash(i, tick / 2 + 7) > d * 2.2 || hi >= self.hot.len() {
+                            continue;
+                        }
+                        let o = &mut scene.objects[self.hot[hi]];
+                        hi += 1;
+                        o.paint = match self.kind {
+                            0 => if h > 0.8 { 0 } else if h > 0.6 { 1 } else if h > 0.4 { 2 } else if h > 0.25 { 3 } else { 4 },
+                            1 => if h > 0.6 { 5 } else if h > 0.3 { 6 } else { 7 },
+                            _ => if h > 0.55 && d > 0.7 { 8 } else { 9 },
+                        };
+                        o.pos = [p[0] + jit[0], p[1] + jit[1]];
+                        o.alt = p[2] * spacing;
+                        o.scale = (0.7 + 0.8 * d).min(1.6);
+                    } else if self.kind != 1 && d > 0.2 && hash(i, tick / 6 + 3) < 0.4 + d && si < self.smoke.len() {
+                        let o = &mut scene.objects[self.smoke[si]];
+                        si += 1;
+                        o.paint = (d < 0.45 || self.kind == 2) as usize;
+                        o.pos = [p[0] + jit[0], p[1] + jit[1]];
+                        o.alt = p[2] * spacing;
+                        o.scale = (0.8 + 1.1 * d).min(1.8);
+                    }
+                }
+            }
+        }
+        for &o in &self.hot[hi..] {
+            scene.objects[o].pos = AWAY;
+        }
+        for &o in &self.smoke[si..] {
+            scene.objects[o].pos = AWAY;
+        }
+        for (k, &o) in self.marks.iter().enumerate() {
+            let ob = &mut scene.objects[o];
+            match self.laid.get(k) {
+                Some(&(at, size, age, kind)) => {
+                    ob.pos = at;
+                    ob.paint = (kind == 2) as usize;
+                    ob.scale = size * (age * 4.0).min(1.0) * ((9.0 - age) / 2.0).clamp(0.0, 1.0);
+                    ob.turn = k as f32 * 1.7;
+                }
+                None => ob.pos = AWAY,
+            }
+        }
+    }
+    /// How much heat there is, and where its middle is (world px): for the light it throws.
+    fn glow(&self) -> (f32, [f32; 2]) {
+        let (mut sum, mut cx, mut cy) = (0.0, 0.0, 0.0);
+        for z in 0..self.n[2] {
+            for y in 0..self.n[1] {
+                for x in 0..self.n[0] {
+                    let h = self.heat[self.at(x, y, z)] * self.dense[self.at(x, y, z)].min(1.0);
+                    sum += h;
+                    cx += h * x as f32;
+                    cy += h * y as f32;
+                }
+            }
+        }
+        if sum < 1e-3 {
+            return (0.0, [self.origin[0], self.origin[1]]);
+        }
+        (sum, [self.origin[0] + cx / sum * self.cell, self.origin[1] + cy / sum * self.cell])
+    }
+}
 const MOTES: usize = 84;
 /// The height (slices) of the standing circles' middle: the spell's axis.
 const AXIS_Z: f32 = 20.0;
@@ -748,6 +1004,8 @@ struct Spell {
     motes: Vec<[[f32; 3]; 4]>,
     /// Where his two hands have lately been.
     ribbon: Vec<[[f32; 3]; 2]>,
+    /// The fire he lets go, as a live volume: it burns on, cools and smokes after the blast is over.
+    fire: Volume,
 }
 
 impl Spell {
@@ -808,15 +1066,16 @@ impl Spell {
         let at = self.at;
         self.t += dt;
         let span = people::CAST_FRAMES as f32 / people::CAST_FPS;
-        let fire = (self.t / span) as usize % 2 == 1;
+        let kind = [1u8, 0, 2][(self.t / span) as usize % 3];
+        let fire = kind != 1;
         let t = self.t % span;
         let [wake, open, blast, end] = people::CAST_TIMES;
-        let paint = fire as usize;
+        let paint = (kind == 0) as usize;
         // he faces +x (screen right)
         let turn = -std::f32::consts::FRAC_PI_2;
         for (n, &m) in self.mages.iter().enumerate() {
             let o = &mut scene.objects[m];
-            o.pos = if n == paint { MAGE_AT } else { AWAY };
+            o.pos = if n == fire as usize { MAGE_AT } else { AWAY };
             o.turn = turn;
         }
         let blasting = t >= blast && t < end;
@@ -886,7 +1145,7 @@ impl Spell {
             o.alt = ((AXIS_Z - 16.5 * o.scale).max(0.0)) * self.spacing;
             mouth = [x + 3.0, MAGE_AT[1]];
         }
-        let colour = if fire { [1.0, 0.55, 0.2] } else { [0.5, 0.85, 1.0] };
+        let colour = if kind == 0 { [1.0, 0.55, 0.2] } else { [0.5, 0.85, 1.0] };
         scene.lights.push(Light { pos: [focus[0], focus[1]], radius: 36.0 + 30.0 * power, colour, strength: 1.7 * power });
         let (sparks, embers) = (self.sparks.clone(), self.embers.clone());
         for &o in sparks.iter().chain(&embers) {
@@ -924,13 +1183,13 @@ impl Spell {
         // the motes: born at the rim of the big circle and out of the air about him, carried by the flux
         let count = ((power * 1.6).min(1.0) * MOTES as f32) as usize;
         for m in 0..MOTES {
-            if !live {
+            if !live || (fire && t >= blast) {
                 self.motes[m] = [[0.0, 0.0, -1.0]; 4];
                 continue;
             }
             let mut p = self.motes[m][0];
             let dead = p[2] < 0.0;
-            let gone = p[0] > 238.0 || ((p[0] - focus[0]).powi(2) + (p[1] - focus[1]).powi(2) + (p[2] - focus[2]).powi(2) < 9.0 && channel < 0.5);
+            let gone = p[0] > self.at[0] + 186.0 || ((p[0] - focus[0]).powi(2) + (p[1] - focus[1]).powi(2) + (p[2] - focus[2]).powi(2) < 9.0 && channel < 0.5);
             if dead || gone {
                 if m >= count || t >= end {
                     self.motes[m] = [[0.0, 0.0, -1.0]; 4];
@@ -992,7 +1251,7 @@ impl Spell {
                 let mut done = 0;
                 while let Some((mut p, mut dy, mut dz, thick)) = forks.pop() {
                     done += 1;
-                    while p[0] < 238.0 {
+                    while p[0] < self.at[0] + 180.0 {
                         if self.rnd() < 0.3 {
                             dy = dy * 0.3 + (self.rnd() - 0.5) * 3.4;
                             dz = dz * 0.3 + (self.rnd() - 0.5) * 3.0;
@@ -1006,30 +1265,29 @@ impl Spell {
                             break;
                         }
                         dot(scene, p, thick);
+                        if thick > 1.2 {
+                            self.fire.charge(p, 0.6);
+                        }
                     }
                 }
             }
         }
-        if fire && blasting {
-            // the cone: embers wound round the axis by the same vortex, swelling as they fly, a white-hot core
-            let flick = 0.8 + 0.2 * self.rnd();
-            scene.lights.push(Light { pos: [mouth[0] + 50.0, mouth[1]], radius: 120.0, colour: [1.0, 0.6, 0.2], strength: 2.6 * flick });
-            for (j, &e) in embers.iter().enumerate() {
-                let h = (j as f32 * 0.618_034).fract();
-                let life = ((t - blast) * 1.4 + h * 7.0).fract();
-                if (t - blast) * 1.4 + h < life {
-                    continue;
-                }
-                let d = life * 165.0;
-                let core = j % 5 == 0;
-                let r = if core { 1.5 } else { 2.0 + d * 0.26 * (0.35 + 0.65 * (j as f32 * 0.381_966).fract()) };
-                let a = j as f32 * 2.4 + d * 0.09 - self.t * 9.0;
-                let o = &mut scene.objects[e];
-                o.paint = 1;
-                o.pos = [mouth[0] + d, mouth[1] + r * a.cos() * 0.85];
-                o.alt = (AXIS_Z + r * a.sin() * 0.9 - 2.0).max(0.0) * self.spacing;
-                o.scale = if core { 1.6 + 1.2 * life } else { 0.6 + 2.3 * life };
-            }
+        // the cone of fire is a live volume: fed at the mouth while he blasts, burning, cooling and smoking after
+        let source = (fire && blasting).then_some([mouth[0], mouth[1], AXIS_Z]);
+        let m = [mouth[0], mouth[1], AXIS_Z];
+        self.fire.step(dt.min(0.034), kind, source, m);
+        if std::env::var("FIRE_DEBUG").is_ok() && (self.t * 60.0) as usize % 10 == 0 {
+            let f = &self.fire;
+            let far = (0..f.n[0]).rev().find(|&x| (0..f.n[1]).any(|y| (0..f.n[2]).any(|z| f.dense[f.at(x, y, z)] > 0.2)));
+            eprintln!("T {:.2} t {:.2} kind {} src {} push {:.2} far {:?} glow {:.1} laid {} m {:?}", self.t, t, kind, source.is_some(), f.push, far, f.glow().0, f.laid.len(), m);
+        }
+        self.fire.draw(scene, self.spacing);
+        let (heat, mid) = self.fire.glow();
+        if heat > 2.0 {
+            let flick = 0.85 + 0.15 * self.rnd();
+            let colour = [[1.0, 0.62, 0.24], [0.7, 0.9, 1.0], [0.62, 0.84, 1.0]][self.fire.kind as usize];
+            let strength = (heat / 120.0).min(1.0) * if self.fire.kind == 0 { 2.8 } else { 1.5 } * flick;
+            scene.lights.push(Light { pos: mid, radius: 70.0 + (heat * 0.25).min(80.0), colour, strength });
         }
     }
 }
@@ -1980,14 +2238,29 @@ impl Play for Meadow {
         }
         // the grass and flowers part round her feet
         scene.pushers.clear();
-        scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 15.0, strength: 0.9 });
-        let mut mobs = vec![self.pos];
+        let mut mobs = Vec::new();
+        if self.mage.is_none() {
+            scene.pushers.push(susuki::scene::Pusher { pos: self.pos, radius: 15.0, strength: 0.9 });
+            mobs.push(self.pos);
+        } else {
+            // the mage has the meadow to himself
+            scene.objects[self.walk].pos = AWAY;
+            scene.objects[self.idle].pos = AWAY;
+            for strand in &self.strands {
+                for &o in &strand.objects {
+                    scene.objects[o].pos = AWAY;
+                }
+            }
+        }
         if let Some((spell, first, last, base)) = &mut self.mage {
             // his spell is made on flat ground: take last frame's lift off his things, let it run, lift them all
             // to where he stands
             for o in &mut scene.objects[*first..*last] {
                 o.alt -= *base;
             }
+            scene.lights.clear();
+            // a spell's light shows at noon too
+            scene.lamps_by_day = 1.0;
             spell.step(scene, dt);
             let at = spell.at;
             *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;

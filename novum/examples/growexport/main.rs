@@ -185,6 +185,35 @@ fn spell_fx(out: &mut Vec<Value>) {
         vec![(0, 0, 0, P), (1, 1, 0, Q), (2, 2, 0, P)],
     ];
     fx("fx-petal", 3, 3, 1, &petal, &[("Blossom", vec![]), ("Snow", vec![(P, [200, 226, 255]), (Q, [255, 255, 255])]), ("Firefly", vec![(P, [220, 255, 120]), (Q, [255, 255, 210])])], 5, out);
+    // a live volume's cells (main.rs Volume): a hot cell by its temperature, white to yellow, orange, red and a
+    // dull ember; and smoke, which does not shine
+    {
+        const H: [u8; 3] = [255, 250, 224];
+        let cube: Vec<(usize, usize, usize, [u8; 3])> = (0..27).map(|i| (i % 3, i / 3 % 3, i / 9, H)).collect();
+        fx("fx-heat", 3, 3, 3, &[cube], &[
+            ("White", vec![]), ("Yellow", vec![(H, [255, 216, 96])]), ("Orange", vec![(H, [255, 142, 40])]), ("Red", vec![(H, [220, 62, 26])]), ("Ember", vec![(H, [132, 34, 24])]),
+            ("Charge white", vec![(H, [244, 252, 255])]), ("Charge cyan", vec![(H, [120, 232, 255])]), ("Charge blue", vec![(H, [70, 130, 255])]),
+            ("Frost white", vec![(H, [250, 254, 255])]), ("Frost blue", vec![(H, [170, 214, 250])]),
+        ], 1, out);
+        const S: [u8; 3] = [64, 56, 62];
+        let mut puff = Vec::new();
+        for z in 0..3usize {
+            for y in 0..4usize {
+                for x in 0..4usize {
+                    let corner = (x == 0 || x == 3) && (y == 0 || y == 3);
+                    if !(corner && z != 1) {
+                        puff.push((x, y, z, if z == 2 { [92, 82, 88] } else { S }));
+                    }
+                }
+            }
+        }
+        fx("fx-smoke", 4, 4, 3, &[puff], &[("Dark", vec![]), ("Pale", vec![(S, [112, 104, 108]), ([92, 82, 88], [146, 138, 140])])], 1, out);
+        if let Some(o) = out.last_mut() {
+            for p in o["paints"].as_array_mut().unwrap() {
+                p["emissive"] = json!([]);
+            }
+        }
+    }
     // a lily pad lying on the water (land.rs pond_life): a round leaf with its notch; in flower, pink or white
     {
         const D: [u8; 3] = [38, 118, 72];
@@ -206,6 +235,29 @@ fn spell_fx(out: &mut Vec<Value>) {
             v.push((x, y, 1, c));
         }
         fx("fx-lily", 7, 7, 2, &[v], &[("Pad", vec![(F, L), (G, L)]), ("Pink", vec![]), ("White", vec![(F, [250, 250, 240]), (G, [255, 232, 120])])], 1, out);
+        if let Some(o) = out.last_mut() {
+            for p in o["paints"].as_array_mut().unwrap() {
+                p["emissive"] = json!([]);
+            }
+            o["shadowSlice"] = json!(1000);
+        }
+    }
+    // what a spell leaves on the ground: a ragged patch, burnt or frosted
+    {
+        const A: [u8; 3] = [34, 27, 30];
+        const B: [u8; 3] = [60, 45, 40];
+        let mut v = Vec::new();
+        for y in 0..19usize {
+            for x in 0..19usize {
+                let (dx, dy) = (x as f32 - 9.0, y as f32 - 9.0);
+                let r = (dx * dx + dy * dy).sqrt() / 9.5;
+                let h = ((x * 73 + y * 151 + x * y * 31) % 97) as f32 / 97.0;
+                if r < 0.45 + h * 0.55 {
+                    v.push((x, y, 0, if r < 0.3 + h * 0.3 { A } else { B }));
+                }
+            }
+        }
+        fx("fx-mark", 19, 19, 1, &[v], &[("Scorch", vec![]), ("Frost", vec![(A, [236, 246, 252]), (B, [188, 220, 238])])], 1, out);
         if let Some(o) = out.last_mut() {
             for p in o["paints"].as_array_mut().unwrap() {
                 p["emissive"] = json!([]);
