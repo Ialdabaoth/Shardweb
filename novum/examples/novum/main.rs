@@ -412,7 +412,11 @@ impl Play for Turntable {
     }
     fn auto(&mut self, scene: &mut Scene, _assets: &Assets, _cam_angle: f32, dt: f32) {
         self.t += dt;
-        if self.turning {
+        if let Some(turn) = std::env::var("CAST_ANGLE").ok().and_then(|v| v.parse::<f32>().ok()) {
+            for o in scene.objects.iter_mut().take(self.n) {
+                o.turn = turn;
+            }
+        } else if self.turning {
             let step = (self.t / 1.2).floor() * std::f32::consts::FRAC_PI_4;
             for o in scene.objects.iter_mut().take(self.n) {
                 o.turn = step;

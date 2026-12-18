@@ -1432,6 +1432,145 @@ pub fn sweep(k: usize) -> Pose {
     }
 }
 
+/// Each guild candidate's own way of standing, frame `k` of 8 (Heph 2026-12-18: animation is one of the three
+/// things that tell characters apart; the Red Mage "just try to make me move", the Sage "taking this all in", the
+/// Monk a ballerina).
+pub fn stance(who: &str, k: usize) -> Pose {
+    let a = k as f32 / 8.0 * std::f32::consts::TAU;
+    let (b, late) = (a.sin(), (a - 1.0).sin());
+    let mut p = Pose::default();
+    let legs = |p: &mut Pose, wide: f32, bend: f32| {
+        p.turn[THIGH_R] = [bend, wide, 0.0];
+        p.turn[THIGH_L] = [bend, -wide, 0.0];
+        p.turn[SHIN_R] = [-2.0 * bend, -wide * 0.5, 0.0];
+        p.turn[SHIN_L] = [-2.0 * bend, wide * 0.5, 0.0];
+        p.turn[FOOT_R] = [bend, -wide * 0.5, 0.35];
+        p.turn[FOOT_L] = [bend, wide * 0.5, -0.35];
+    };
+    match who {
+        // planted: square on to us, feet wide and flat, knees soft, the shield set in front like a wall, chin
+        // down, eyes level; she barely breathes, and nothing else moves
+        "red-mage" => {
+            legs(&mut p, 0.5, 0.3);
+            p.shift = [0.0, 0.0, 0.12 * b];
+            p.turn[TORSO] = [-0.1, 0.0, 0.0];
+            p.turn[HEAD] = [-0.08, 0.0, 0.0];
+            p.turn[PELVIS] = [0.0, 0.0, -0.3];
+            // the shield arm stays low and straight so the board stands upright, pushed out ahead of her
+            p.turn[UPPER_L] = [0.42, 0.3, 0.0];
+            p.turn[LOWER_L] = [-0.2, 0.0, 0.0];
+            p.turn[UPPER_R] = [-0.3, 0.3, 0.0];
+            p.turn[LOWER_R] = [0.45, 0.0, 0.0];
+        }
+        // watchful: upright and still, the book open on his forearm, the other hand at his chin; only the head
+        // moves, turning slowly from side to side and tilting as it goes
+        "sage" => {
+            p.shift = [0.0, 0.0, 0.1 * b];
+            p.turn[HEAD] = [0.04 + 0.05 * (2.0 * a).cos(), 0.1 * b, 0.55 * b];
+            p.turn[TORSO] = [0.04, 0.0, 0.12 * late];
+            p.turn[UPPER_R] = [0.35, -0.3, 0.0];
+            p.turn[LOWER_R] = [1.35, 0.0, 0.6];
+            p.turn[TOOL] = [-0.4, 0.0, 0.0];
+            p.turn[UPPER_L] = [0.6, 0.5, 0.0];
+            p.turn[LOWER_L] = [2.2, 0.0, -0.3];
+        }
+        // a ballerina: up on one toe, the other foot drawn up to the knee (retire), arms rounded before her,
+        // swaying from the waist
+        "monk" => {
+            p.turn[THIGH_R] = [0.3, 1.1, 0.0];
+            p.turn[SHIN_R] = [0.0, -1.9, 0.0];
+            p.turn[FOOT_R] = [-0.9, 0.0, 0.0];
+            p.turn[THIGH_L] = [0.0, 0.1, 0.0];
+            p.turn[FOOT_L] = [-0.75, 0.0, -0.5];
+            p.shift = [0.6 * b, 0.0, 0.2 * (2.0 * a).cos()];
+            p.turn[PELVIS] = [0.0, 0.08 * b, 0.0];
+            p.turn[TORSO] = [0.12, -0.14 * b, 0.1 * late];
+            p.turn[HEAD] = [0.1, -0.12 * late, 0.0];
+            // the big head hides anything at shoulder height, and her braids hide anything at her sides, so the arms are rounded in front (first position)
+            p.turn[UPPER_L] = [0.85 + 0.1 * late, -0.4, 0.0];
+            p.turn[LOWER_L] = [0.45, 0.0, -0.5];
+            p.turn[UPPER_R] = [0.85 + 0.1 * late, 0.4, 0.0];
+            p.turn[LOWER_R] = [0.45, 0.0, 0.5];
+        }
+        // low and coiled, on the balls of her feet, the dagger back in a reverse grip, head flicking to the side
+        "thief" => {
+            legs(&mut p, 0.35, 0.6);
+            p.turn[FOOT_R][0] -= 0.3;
+            p.turn[FOOT_L][0] -= 0.3;
+            p.shift = [0.0, 0.5, -0.3 + 0.35 * (2.0 * a).sin()];
+            p.turn[PELVIS] = [0.0, 0.0, 0.35];
+            p.turn[TORSO] = [-0.4, 0.0, 0.3];
+            p.turn[HEAD] = [0.35, 0.0, -0.65 + if k % 8 >= 5 { 0.9 } else { 0.0 }];
+            p.turn[UPPER_R] = [-0.7, 0.3, 0.0];
+            p.turn[LOWER_R] = [1.0, 0.0, 0.0];
+            p.turn[TOOL] = [2.4, 0.0, 0.0];
+            p.turn[UPPER_L] = [0.9, -0.2, 0.0];
+            p.turn[LOWER_L] = [0.9, 0.0, 0.0];
+        }
+        // gentle: feet together, the crook held upright before her in both hands, head tilted, a slow sway
+        "white-mage" => {
+            p.shift = [0.4 * b, 0.0, 0.1 * (2.0 * a).cos()];
+            p.turn[TORSO] = [0.0, -0.05 * b, 0.0];
+            p.turn[HEAD] = [-0.04, 0.16 + 0.05 * late, 0.0];
+            p.turn[UPPER_R] = [0.5, -0.35, 0.0];
+            p.turn[LOWER_R] = [0.9, 0.0, 0.4];
+            p.turn[TOOL] = [-1.4, 0.0, -0.4];
+            p.turn[UPPER_L] = [0.55, 0.5, 0.0];
+            p.turn[LOWER_L] = [1.0, 0.0, -0.6];
+        }
+        // studious: straight-backed, a finger pushing his glasses up, the wand raised and idly circling
+        "black-mage" => {
+            p.shift = [0.0, 0.0, 0.1 * b];
+            p.turn[TORSO] = [0.08, 0.0, -0.1];
+            p.turn[HEAD] = [0.06, -0.06, 0.1];
+            p.turn[UPPER_L] = [0.7, 0.45, 0.0];
+            p.turn[LOWER_L] = [2.25 + if k % 8 < 2 { 0.15 } else { 0.0 }, 0.0, -0.35];
+            p.turn[UPPER_R] = [0.5, 0.35, 0.0];
+            p.turn[LOWER_R] = [1.2, 0.0, 0.0];
+            p.turn[TOOL] = [0.2 * a.cos(), 0.2 * b, 0.0];
+        }
+        // easy on one hip, the bow grounded at her side, the other arm out as a perch, face lifted to her eagle
+        "green-mage" => {
+            p.shift = [0.5, 0.0, 0.1 * b];
+            p.turn[PELVIS] = [0.0, 0.14, 0.0];
+            p.turn[TORSO] = [0.06, -0.12, 0.1];
+            p.turn[HEAD] = [0.22 + 0.05 * late, 0.0, 0.3 * b];
+            p.turn[THIGH_L] = [0.2, -0.25, 0.0];
+            p.turn[SHIN_L] = [-0.4, 0.0, 0.0];
+            p.turn[FOOT_L] = [-0.2, 0.0, -0.5];
+            p.turn[UPPER_L] = [0.3, -1.15, 0.0];
+            p.turn[LOWER_L] = [1.1 + 0.05 * late, 0.0, 0.0];
+        }
+        // jaunty: weight on one leg, the other toe crossed over, the flute at his lips, bobbing to his own tune
+        "bard" => {
+            let beat = (2.0 * a).sin();
+            p.shift = [-0.5, 0.0, 0.3 * beat];
+            p.turn[PELVIS] = [0.0, -0.16, 0.0];
+            p.turn[TORSO] = [0.1, 0.14, -0.2];
+            p.turn[HEAD] = [0.05, 0.14 * beat, 0.25];
+            p.turn[THIGH_R] = [0.25, -0.5, 0.0];
+            p.turn[SHIN_R] = [-0.5, 0.0, 0.0];
+            p.turn[FOOT_R] = [-0.6, 0.0, 0.0];
+            p.turn[UPPER_R] = [0.9, -0.55, 0.0];
+            p.turn[LOWER_R] = [1.5, 0.0, 0.5];
+            p.turn[TOOL] = [-0.9, 1.3, 0.0];
+            p.turn[UPPER_L] = [0.9, 0.6, 0.0];
+            p.turn[LOWER_L] = [1.4, 0.0, -0.5];
+        }
+        // sword forward, shield up, bouncing ready
+        "fighter" => {
+            p = ready(k * 6 / 8);
+            p.turn[UPPER_L] = [0.4, 0.25, 0.0];
+            p.turn[LOWER_L] = [0.25, 0.0, 0.0];
+            p.turn[UPPER_R] = [0.5, 0.3, 0.0];
+            p.turn[LOWER_R] = [0.7, 0.0, 0.0];
+            p.turn[TOOL] = [1.9, 0.0, 0.0];
+        }
+        _ => p = ready(k * 6 / 8),
+    }
+    p
+}
+
 /// A bearing: how someone carries themselves. The same walk cycle, shaped by these, makes a different person
 /// (Heph 2026-12-18: "heart": a smith with sass and a swing in her hip; a white mage who timidly grips her staff
 /// and runs on her tiptoes with her eyes closed).
