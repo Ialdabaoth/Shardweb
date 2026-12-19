@@ -786,7 +786,7 @@ thread_local! {
 pub fn set_design(style: u8, male: bool) {
     DESIGN.with(|d| d.set((style, male)));
 }
-pub const DESIGNS: [&str; 6] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics"];
+pub const DESIGNS: [&str; 9] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites"];
 
 /// A candidate face, in final px (x from the middle line between px -1 and 0, rows down from the eye line).
 fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp) -> Vec<(i32, i32, [u8; 3])> {
@@ -795,6 +795,14 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
     let soft = skin[1];
     let lip = [((skin[1][0] as u16 + MOUTH[0] as u16) / 2) as u8, ((skin[1][1] as u16 + MOUTH[1] as u16) / 2) as u8, ((skin[1][2] as u16 + MOUTH[2] as u16) / 2) as u8];
     let white = [250, 246, 240];
+    let mix = |a: [u8; 3], b: [u8; 3], t: f32| [(a[0] as f32 + (b[0] as f32 - a[0] as f32) * t) as u8, (a[1] as f32 + (b[1] as f32 - a[1] as f32) * t) as u8, (a[2] as f32 + (b[2] as f32 - a[2] as f32) * t) as u8];
+    // round two (Heph 2026-12-19: round one felt "too alien/mechanical"): nothing hard-edged or pure: the eye's
+    // top is a warm dark, not the iris's blue; skin-shadow px round the eye and under the fringe; soft cheeks
+    let dark = mix(iris[0], [52, 30, 36], 0.6);
+    let lid = mix(skin[2], skin[1], 0.7);
+    let cheek = mix(skin[2], BLUSH, 0.45);
+    let softbrow = mix(brow, skin[1], 0.35);
+    let offwhite = mix(white, skin[3], 0.5);
     // the left half (x <= -1); the right is its mirror
     let left: Vec<(i32, i32, [u8; 3])> = match (style, male) {
         // Mana: tall dark oval eyes with no whites, set wide; she has a blush, he a brow
@@ -810,6 +818,12 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         // a narrow eye, a strong nose shadow
         (4, false) => vec![(-4, 1, soft), (-3, 1, soft), (-2, 1, soft), (-4, 0, iris[0]), (-3, 0, iris[0]), (-2, 0, iris[0]), (-4, -1, iris[1]), (-3, -1, SHINE), (-2, -1, iris[0]), (-3, -2, iris[2])],
         (4, true) => vec![(-4, 2, brow), (-4, 1, brow), (-3, 1, brow), (-2, 1, brow), (-2, 0, brow), (-4, 0, white), (-3, 0, iris[0]), (-1, -1, shade)],
+        (6, false) => vec![(-4, 1, lid), (-3, 1, lid), (-3, 0, dark), (-3, -1, iris[1]), (-4, 0, lid), (-4, -2, cheek), (-3, -2, cheek)],
+        (6, true) => vec![(-4, 1, softbrow), (-3, 1, softbrow), (-2, 1, softbrow), (-3, 0, dark), (-3, -1, iris[1]), (-1, -1, shade)],
+        (7, false) => vec![(-4, 1, lid), (-3, 1, lid), (-2, 1, lid), (-3, 0, dark), (-2, 0, dark), (-3, -1, iris[1]), (-2, -1, iris[2]), (-4, 0, lid), (-4, -2, cheek), (-3, -2, cheek)],
+        (7, true) => vec![(-4, 1, softbrow), (-3, 1, softbrow), (-2, 1, softbrow), (-3, 0, dark), (-2, 0, dark), (-3, -1, lid), (-2, -1, iris[1]), (-1, -1, shade)],
+        (8, false) => vec![(-4, 1, lid), (-3, 1, lid), (-2, 1, lid), (-4, 0, offwhite), (-3, 0, dark), (-2, 0, dark), (-4, -1, offwhite), (-3, -1, iris[1]), (-2, -1, dark), (-4, -2, cheek)],
+        (8, true) => vec![(-4, 1, softbrow), (-3, 1, softbrow), (-2, 1, softbrow), (-4, 0, offwhite), (-3, 0, dark), (-2, 0, iris[1]), (-1, -1, shade)],
         // Tactics: two-px tall eyes with a light on top, no nose, no mouth
         (5, false) => vec![(-3, 0, iris[1]), (-2, 0, iris[0]), (-3, -1, iris[0]), (-2, -1, iris[0])],
         (_, _) => vec![(-3, 1, brow), (-2, 1, brow), (-3, 0, iris[0]), (-2, 0, iris[0]), (-3, -1, iris[0])],
@@ -825,6 +839,8 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         (3, true) => f.push((0, -2, lip)),
         (4, false) => f.push((0, -3, MOUTH)),
         (4, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
+        (6..=8, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
+        (6..=8, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
         _ => {}
     }
     f
@@ -853,6 +869,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         2 => (2.2, 0.35, 0),
         3 => (1.0, 0.6, 0),
         4 => (1.6, 0.55, 0),
+        6..=8 => (1.6, 0.5, 0),
         _ => (0.0, 1.0, 0),
     };
     let mut p = Vec::new();
@@ -1039,6 +1056,15 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         (4, true) => {
             p.push(ell([0.0, head[1] + 1.6, head[2] - 0.6], [4.4, 2.9, 3.2], Mat::Skin));
             p.push(boxy([0.0, head[1] + 1.6, head[2] - 3.4], [3.8, 2.3, 1.7], 0.6, Mat::Skin));
+        }
+        // round two: the game's head, a little chin for her, a jaw for him
+        (6..=8, false) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.4], Mat::Skin));
+            p.push(ell([0.0, head[1] + 2.2, head[2] - 3.7], [1.8, 1.6, 1.4], Mat::Skin));
+        }
+        (6..=8, true) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.5], Mat::Skin));
+            p.push(boxy([0.0, head[1] + 1.5, head[2] - 3.5], [3.1, 2.2, 1.5], 0.9, Mat::Skin));
         }
         (_, false) => p.push(ell([0.0, head[1] + 1.6, head[2] - 1.2], [4.2, 2.9, 3.7], Mat::Skin)),
         (_, true) => {
@@ -1360,6 +1386,10 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     // A pose that says nothing of the chest has its waist's bend shared up the spine, so every lean, twist and
     // crouch is a curve and not a hinge at the hips (Heph 2026-12-18, after the Monk: "Now do everybody").
     let mut curled = *pose;
+    // round two: the head tipped back, so the face looks up at the camera and fills more of the head
+    if design >= 6 {
+        curled.turn[HEAD][0] += 0.3;
+    }
     if curled.turn[CHEST] == [0.0; 3] {
         for j in 0..3 {
             curled.turn[CHEST][j] = 0.5 * pose.turn[TORSO][j];
