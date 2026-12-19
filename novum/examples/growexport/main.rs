@@ -391,6 +391,18 @@ fn main() {
     // SKELETON=who:a,b,c prints a skeleton (from, to per bone) for those frames and stops. who: monk-kata,
     // red-kata, mage-cast, bless-cast, or a class name for its idle (fighter, thief, white-mage, black-mage,
     // green-mage, smith, monk, sage, red-mage, bard)
+    // FACES=dir: each head and face design on two women and two men, one small png each (tools compose a sheet)
+    if let Ok(dir) = std::env::var("FACES") {
+        let who = [("monk", people::MONK, false), ("white-mage", people::WHITE_MAGE, false), ("bard", people::BARD, true), ("fighter", people::FIGHTER, true)];
+        for (d, name) in people::DESIGNS.iter().enumerate() {
+            for (class, look, male) in &who {
+                people::set_design(d as u8, *male);
+                let (rgba, w, h) = grow::preview(&people::grounded(&people::person(look, &people::Pose::default(), &people::MID), 56, 56, 62).0, 1, [70, 120, 60]);
+                susuki::render::write_png(Path::new(&format!("{dir}/{d}-{name}-{class}.png")), &rgba, w as u32, h as u32).expect("write preview");
+            }
+        }
+        return;
+    }
     // PEOPLE=file.png: every class standing idle, as the game shows them, side by side, then exit
     if let Ok(path) = std::env::var("PEOPLE") {
         let classes = [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)];

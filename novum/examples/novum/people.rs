@@ -778,11 +778,83 @@ pub fn eagle(k: usize) -> Figure {
 }
 
 /// A person: `look` on the shared body and rig, in `pose`, at `build`.
+thread_local! {
+    /// A head and face design being tried out (0: the one in the game), and whether it is the man's version
+    /// (Heph 2026-12-19: "different face and head design candidates, male and female"). `FACES=` in growexport.
+    static DESIGN: std::cell::Cell<(u8, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+pub fn set_design(style: u8, male: bool) {
+    DESIGN.with(|d| d.set((style, male)));
+}
+pub const DESIGNS: [&str; 6] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics"];
+
+/// A candidate face, in final px (x from the middle line between px -1 and 0, rows down from the eye line).
+fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp) -> Vec<(i32, i32, [u8; 3])> {
+    let brow = [(hair[0][0] as u16 * 2 / 3) as u8 + 20, (hair[0][1] as u16 * 2 / 3) as u8 + 14, (hair[0][2] as u16 * 2 / 3) as u8 + 16];
+    let shade = [((skin[1][0] as u16 + skin[2][0] as u16) / 2) as u8, ((skin[1][1] as u16 + skin[2][1] as u16) / 2) as u8, ((skin[1][2] as u16 + skin[2][2] as u16) / 2) as u8];
+    let soft = skin[1];
+    let lip = [((skin[1][0] as u16 + MOUTH[0] as u16) / 2) as u8, ((skin[1][1] as u16 + MOUTH[1] as u16) / 2) as u8, ((skin[1][2] as u16 + MOUTH[2] as u16) / 2) as u8];
+    let white = [250, 246, 240];
+    // the left half (x <= -1); the right is its mirror
+    let left: Vec<(i32, i32, [u8; 3])> = match (style, male) {
+        // Mana: tall dark oval eyes with no whites, set wide; she has a blush, he a brow
+        (1, false) => vec![(-3, 0, iris[0]), (-3, -1, iris[1]), (-4, -2, BLUSH), (-3, -2, BLUSH)],
+        (1, true) => vec![(-4, 1, brow), (-3, 1, brow), (-3, 0, iris[0]), (-3, -1, iris[0])],
+        // Ghibli: a white beside a round iris, a thin brow well above, a nose's shadow, a small soft mouth
+        (2, false) => vec![(-4, 1, soft), (-3, 1, soft), (-4, 0, white), (-3, 0, iris[0]), (-2, 0, iris[0]), (-4, -1, white), (-3, -1, iris[1]), (-2, -1, iris[0]), (-4, -2, BLUSH), (-1, -2, shade)],
+        (2, true) => vec![(-4, 1, brow), (-3, 1, brow), (-2, 1, brow), (-4, 0, white), (-3, 0, iris[0]), (-2, 0, iris[0]), (-1, -1, shade)],
+        // Bead: one dark px an eye, far apart, on a rounder head; she has round cheeks, he a brow
+        (3, false) => vec![(-3, 0, LASH), (-4, -1, BLUSH), (-3, -1, BLUSH)],
+        (3, true) => vec![(-4, 1, brow), (-3, 1, brow), (-3, 0, LASH)],
+        // Toriyama: hers big and round with a catchlight under a thin brow; his a slanted brow sitting right on
+        // a narrow eye, a strong nose shadow
+        (4, false) => vec![(-4, 1, soft), (-3, 1, soft), (-2, 1, soft), (-4, 0, iris[0]), (-3, 0, iris[0]), (-2, 0, iris[0]), (-4, -1, iris[1]), (-3, -1, SHINE), (-2, -1, iris[0]), (-3, -2, iris[2])],
+        (4, true) => vec![(-4, 2, brow), (-4, 1, brow), (-3, 1, brow), (-2, 1, brow), (-2, 0, brow), (-4, 0, white), (-3, 0, iris[0]), (-1, -1, shade)],
+        // Tactics: two-px tall eyes with a light on top, no nose, no mouth
+        (5, false) => vec![(-3, 0, iris[1]), (-2, 0, iris[0]), (-3, -1, iris[0]), (-2, -1, iris[0])],
+        (_, _) => vec![(-3, 1, brow), (-2, 1, brow), (-3, 0, iris[0]), (-2, 0, iris[0]), (-3, -1, iris[0])],
+    };
+    let mut f = left.clone();
+    f.extend(left.iter().map(|&(x, z, c)| (-1 - x, z, c)));
+    match (style, male) {
+        (1, false) => f.push((0, -3, MOUTH)),
+        (1, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
+        (2, false) => f.extend([(-1, -3, MOUTH), (0, -3, MOUTH)]),
+        (2, true) => f.extend([(-1, -3, lip), (0, -3, lip), (1, -3, lip)]),
+        (3, false) => f.push((0, -2, MOUTH)),
+        (3, true) => f.push((0, -2, lip)),
+        (4, false) => f.push((0, -3, MOUTH)),
+        (4, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
+        _ => {}
+    }
+    f
+}
+
 pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     use Outfit as O;
     let outfit = look.outfit;
     let head = [0.0, 0.3, 26.4];
-    let hr = [5.2, 4.2, 4.6];
+    let (design, male) = DESIGN.with(|d| d.get());
+    // the head's half-sizes by design: (the game's), round and big, a taller oval, a small ball, wide cheeks, a block
+    let hr = match (design, male) {
+        (1, _) => [5.9, 4.7, 5.2],
+        (2, false) => [4.6, 4.0, 5.0],
+        (2, true) => [4.7, 4.1, 5.3],
+        (3, _) => [4.6, 4.2, 4.3],
+        (4, false) => [5.5, 4.2, 4.5],
+        (4, true) => [5.0, 4.2, 4.9],
+        (5, _) => [5.0, 4.3, 4.9],
+        _ => [5.2, 4.2, 4.6],
+    };
+    // how much higher than the game's the hairline sits, how long the fringe hangs (1: as in the game), and how
+    // many rows higher the features are drawn (a higher hairline leaves room to lift them off the chin)
+    let (open, bang, lift) = match design {
+        1 => (1.0f32, 0.7f32, 0),
+        2 => (2.2, 0.35, 0),
+        3 => (1.0, 0.6, 0),
+        4 => (1.6, 0.55, 0),
+        _ => (0.0, 1.0, 0),
+    };
     let mut p = Vec::new();
     if look.goggles {
         // goggles pushed up on the brow, their strap round the head above the ears
@@ -922,8 +994,10 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     }
     // bangs: locks hanging over the brow, and longer ones down past the cheeks
     for (x, down, fwd) in [(-4.2f32, 3.2f32, 0.0f32), (-2.2, 1.6, 0.3), (0.0, 1.3, 0.4), (2.2, 1.7, 0.3), (4.2, 3.1, 0.0)] {
-        let a = [x * 0.8, head[1] + 2.6, head[2] + 4.2];
-        p.push(tube(a, [x, head[1] + 3.9 + fwd, head[2] + 4.2 - down], 1.1, 0.35, Mat::Hair));
+        let a = [x * 0.8, head[1] + 2.6, head[2] + 4.2 + open * 0.6];
+        // (a candidate design's man wears his fringe shorter, so his brow shows)
+        let down = down * bang * if design > 0 && male { 0.6 } else { 1.0 };
+        p.push(tube(a, [x, head[1] + 3.9 + fwd, a[2] - down], 1.1 * (0.6 + 0.4 * bang), 0.35, Mat::Hair));
     }
     let side = match look.hair {
         Hair::Short => 2.0,
@@ -937,13 +1011,41 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     p.push(Part {
         shape: Shape::Cut(
             Box::new(Shape::Ell(add(head, [0.0, -0.5, 0.8]), add(hr, [1.0, 0.8, 0.6]))),
-            Box::new(Shape::Boxy([0.0, head[1] + 4.0, head[2] - 2.0], [5.0, 3.0, 3.6], 1.2)),
+            Box::new(Shape::Boxy([0.0, head[1] + 4.0, head[2] - 2.0 + open * 0.5], [5.0, 3.0, 3.6 + open * 0.5], 1.2)),
         ),
         mat: Mat::Hair,
     });
     p.push(ell(head, hr, Mat::Skin));
     // the face: a flatter, wide front on the round head, so both eyes sit on it facing us; the chin small
-    p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.4], Mat::Skin));
+    match (design, male) {
+        (0, _) => p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.4], Mat::Skin)),
+        // full round cheeks low on the face
+        (1, _) => p.push(ell([0.0, head[1] + 1.6, head[2] - 1.4], [4.8 + 0.2 * male as u8 as f32, 3.0, 3.3], Mat::Skin)),
+        // an oval tapering to a soft chin; his is longer with a jaw
+        (2, false) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 0.8], [4.0, 2.9, 3.4], Mat::Skin));
+            p.push(ell([0.0, head[1] + 2.2, head[2] - 3.9], [1.9, 1.7, 1.5], Mat::Skin));
+        }
+        (2, true) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 0.8], [4.1, 2.9, 3.6], Mat::Skin));
+            p.push(boxy([0.0, head[1] + 1.5, head[2] - 3.6], [2.9, 2.2, 1.5], 1.0, Mat::Skin));
+        }
+        (3, _) => p.push(ell([0.0, head[1] + 1.5, head[2] - 0.6], [4.2, 3.1, 3.4], Mat::Skin)),
+        // wide at the cheekbones, a small pointed chin; his squared off
+        (4, false) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 0.6], [4.7, 2.9, 3.0], Mat::Skin));
+            p.push(ell([0.0, head[1] + 2.3, head[2] - 3.5], [1.5, 1.5, 1.6], Mat::Skin));
+        }
+        (4, true) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 0.6], [4.4, 2.9, 3.2], Mat::Skin));
+            p.push(boxy([0.0, head[1] + 1.6, head[2] - 3.4], [3.8, 2.3, 1.7], 0.6, Mat::Skin));
+        }
+        (_, false) => p.push(ell([0.0, head[1] + 1.6, head[2] - 1.2], [4.2, 2.9, 3.7], Mat::Skin)),
+        (_, true) => {
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.2], [4.3, 2.9, 3.6], Mat::Skin));
+            p.push(boxy([0.0, head[1] + 1.4, head[2] - 3.7], [3.0, 2.2, 1.3], 0.8, Mat::Skin));
+        }
+    }
     // ears peeking out at the sides
     for sx in [-1.0f32, 1.0] {
         p.push(ell([sx * 4.4, head[1] + 0.2, head[2] - 0.4], [0.8, 0.9, 1.2], Mat::Skin));
@@ -1300,7 +1402,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             Part { shape: Shape::Moved(Box::new(shape), moves[bone].inverse()), mat: q.mat }
         })
         .collect();
-    let mut face = mood_face(look.iris, pose.mood);
+    let mut face = if design == 0 { mood_face(look.iris, pose.mood) } else { design_face(design, male, look.iris, look.pal.hair, look.pal.skin).into_iter().map(|f| (f.0, f.1 + lift, f.2)).collect() };
     if look.glasses {
         // round rims over the eyes and a bridge between, a glint on one lens
         let rim = look.pal.trim[2];
@@ -1329,7 +1431,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
     }
     // the smaller head is narrower than the face was drawn for: each eye (and what goes with it) moves a px inward
-    if HEAD_GROW < 1.1 {
+    if HEAD_GROW < 1.1 && design == 0 {
         for f in face.iter_mut() {
             f.0 += if f.0 <= -2 { 1 } else if f.0 >= 1 { -1 } else { 0 };
         }
