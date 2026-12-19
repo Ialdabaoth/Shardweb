@@ -401,7 +401,7 @@ fn main() {
                 let mut pose = people::Pose::default();
                 let f = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
                 pose.turn[people::HEAD] = [f("TILT"), 0.0, f("YAW")];
-                let (rgba, w, h) = grow::preview(&people::grounded(&people::person(look, &pose, &people::MID), 56, 56, 62).0, 1, [70, 120, 60]);
+                let (rgba, w, h) = grow::preview(&people::grounded(&people::person(look, &pose, if d == 15 { &people::SLIM } else { &people::MID }), 56, 56, 62).0, 1, [70, 120, 60]);
                 susuki::render::write_png(Path::new(&format!("{dir}/{d}-{name}-{class}.png")), &rgba, w as u32, h as u32).expect("write preview");
             }
         }

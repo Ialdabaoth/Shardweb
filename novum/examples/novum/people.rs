@@ -111,6 +111,9 @@ pub fn mood_face(iris: [[u8; 3]; 3], mood: Mood) -> Vec<(i32, i32, [u8; 3])> {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mat {
     Skin,
+    /// The front of the face: skin lit flat, so nothing shaded runs into the eyes (Heph 2026-12-19: "the shading
+    /// confusing what does and doesnt count as eye").
+    Face,
     Hair,
     Shirt,
     Apron,
@@ -352,7 +355,7 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 impl Figure {
     fn ramp(&self, m: Mat) -> &Ramp {
         match m {
-            Mat::Skin => &self.pal.skin,
+            Mat::Skin | Mat::Face => &self.pal.skin,
             Mat::Hair => &self.pal.hair,
             Mat::Shirt => &self.pal.top,
             Mat::Apron => &self.pal.over,
@@ -408,6 +411,11 @@ impl Figure {
                     // ones behind it wherever the form slopes back (a chin, a cheek), so there is no dark core
                     if m == Mat::Gem {
                         s.set(z, x, y, GEM);
+                        continue;
+                    }
+                    if m == Mat::Face {
+                        // one flat tone facing the camera; the game's light still tints it, but never shades it
+                        s.set_lit(z, x, y, &self.pal.skin, unit([0.0, 0.8, 0.6]), 0.62);
                         continue;
                     }
                     let p = centre(x as usize, y as usize, z as usize);
@@ -498,12 +506,14 @@ impl Figure {
         // half slices instead, alternately two and one, which comes back to about one screen row each.
         for &(u, v, c) in face {
             let x = hx + u;
-            let top = hz + up + (v as f32 * 1.5).round() as i32;
-            let bottom = hz + up + ((v - 1) as f32 * 1.5).round() as i32 + 1;
+            // (a bigger, flatter head leaning back shows more slices to a screen row: one slice a row there)
+            let step = if matches!(DESIGN.with(|d| d.get()).0, 14 | 15) { 1.0 } else { 1.5 };
+            let top = hz + up + (v as f32 * step).round() as i32;
+            let bottom = hz + up + ((v - 1) as f32 * step).round() as i32 + 1;
             for z in bottom.min(top)..=top {
                 if let Some(y) = (back..h as i32).rev().find(|&y| get(x, y, z).is_some()) {
                     for b in 0..2 {
-                        if get(x, y - b, z) == Some(Mat::Skin) {
+                        if matches!(get(x, y - b, z), Some(Mat::Skin | Mat::Face)) {
                             s.set(z, x, y - b, c);
                         }
                     }
@@ -553,6 +563,9 @@ pub const TALL: Build = Build { z: 1.95, xy: 1.32, shift: 2.2, detail: true, bol
 
 /// The middle ground (Heph 2026-12-18): about three and a half heads, about 48 px.
 pub const MID: Build = Build { z: 1.32, xy: 1.16, shift: 1.6, detail: true, bold: 1.0 };
+/// The reference sheet's body (Heph 2026-12-19, "replicate some of the body shape cues"): slimmer, shoulders about
+/// a head wide, nothing flared, longer straight legs under a big head.
+pub const SLIM: Build = Build { z: 1.38, xy: 1.06, shift: 1.6, detail: true, bold: 0.5 };
 
 impl Build {
     /// Where the head's middle sits.
@@ -574,9 +587,18 @@ const HAIR_GROW: f32 = 1.3;
 /// the head itself by HEAD_GROW, and whatever hangs below the chin as far down as it ever did.
 pub fn on_head(v: V3, head: V3, new_head: V3) -> V3 {
     const CHIN: f32 = 4.0;
+    let g = head_grow();
     let d = sub(v, head);
-    let z = HEAD_GROW * d[2].max(-CHIN) + HAIR_GROW * (d[2] + CHIN).min(0.0);
-    [new_head[0] + d[0] * HEAD_GROW, new_head[1] + d[1] * HEAD_GROW, new_head[2] + z]
+    let z = g * d[2].max(-CHIN) + HAIR_GROW * (d[2] + CHIN).min(0.0);
+    [new_head[0] + d[0] * g, new_head[1] + d[1] * g, new_head[2] + z]
+}
+/// HEAD_GROW, or a bigger head for the candidates that try the reference's proportions (about a third of the
+/// height).
+pub fn head_grow() -> f32 {
+    match DESIGN.with(|d| d.get()).0 {
+        14 | 15 => 1.15,
+        _ => HEAD_GROW,
+    }
 }
 
 pub fn smith_as(pose: &Pose, build: &Build) -> Figure {
@@ -793,7 +815,7 @@ pub fn set_chin(c: f32) {
 pub fn set_design(style: u8, male: bool) {
     DESIGN.with(|d| d.set((style, male)));
 }
-pub const DESIGNS: [&str; 13] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites", "corner-soft", "corner-round", "clear", "clear-flat"];
+pub const DESIGNS: [&str; 16] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites", "corner-soft", "corner-round", "clear", "clear-flat", "heart", "heart-big", "heart-slim"];
 
 /// A candidate face, in final px (x from the middle line between px -1 and 0, rows down from the eye line).
 fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp) -> Vec<(i32, i32, [u8; 3])> {
@@ -844,11 +866,21 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         // flat tone so the body's shading does not run through them.
         (11 | 12, false) => vec![(-3, 0, dark), (-2, 0, dark), (-4, -1, offwhite), (-3, -1, iris[1]), (-2, -1, dark), (-4, -3, mix(skin[2], BLUSH, 0.3))],
         (11 | 12, true) => vec![(-4, 2, brow), (-3, 2, brow), (-2, 2, brow), (-4, 0, offwhite), (-3, 0, dark), (-2, 0, iris[1]), (-1, -2, shade)],
+        // the reference's recipe on a heart face: each eye two px wide and three rows tall (a dark top, the iris,
+        // its light lower half), set close, nothing shaded round them; a soft band under the fringe a row clear of
+        // the eyes; a hint of mouth
+        (13..=15, false) => vec![(-3, 0, dark), (-2, 0, dark), (-3, -1, iris[0]), (-2, -1, iris[1]), (-4, -2, mix(skin[2], BLUSH, 0.25))],
+        (13..=15, true) => vec![(-4, 2, softbrow), (-3, 2, softbrow), (-2, 2, softbrow), (-3, 0, dark), (-2, 0, dark), (-3, -1, iris[0]), (-2, -1, iris[1])],
         // Tactics: two-px tall eyes with a light on top, no nose, no mouth
         (5, false) => vec![(-3, 0, iris[1]), (-2, 0, iris[0]), (-3, -1, iris[0]), (-2, -1, iris[0])],
         (_, _) => vec![(-3, 1, brow), (-2, 1, brow), (-3, 0, iris[0]), (-2, 0, iris[0]), (-3, -1, iris[0])],
     };
     let mut f = Vec::new();
+    if (13..=15).contains(&style) && !male {
+        for x in -5..=4 {
+            f.push((x, 2, mix(skin[2], skin[1], 0.6)));
+        }
+    }
     if style == 12 {
         let flat = mix(skin[3], skin[2], 0.3);
         for z in [-2, -1, 0, 1] {
@@ -868,8 +900,8 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         (3, true) => f.push((0, -2, lip)),
         (4, false) => f.push((0, -3, MOUTH)),
         (4, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
-        (6..=12, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
-        (6..=12, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
+        (6..=15, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
+        (6..=15, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
         _ => {}
     }
     f
@@ -899,6 +931,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         3 => (1.0, 0.6, 0),
         4 => (1.6, 0.55, 0),
         6..=12 => (1.6, 0.5, 0),
+        13..=15 => (1.6, 0.45, 0),
         _ => (0.0, 1.0, 0),
     };
     let mut p = Vec::new();
@@ -1087,18 +1120,25 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(boxy([0.0, head[1] + 1.6, head[2] - 3.4], [3.8, 2.3, 1.7], 0.6, Mat::Skin));
         }
         // round two: the game's head, a little chin for her, a jaw for him
-        (6..=12, false) => {
+        (6..=15, false) => {
             let c = CHIN.with(|c| c.get());
             p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.4 + c * 0.4], Mat::Skin));
             // the jaw's sides running down to a chin that comes forward
             p.push(ell([0.0, head[1] + 1.9, head[2] - 3.0 - c * 0.5], [3.0 + c * 0.2, 2.2, 1.6 + c * 0.3], Mat::Skin));
             p.push(ell([0.0, head[1] + 2.2 + c * 0.25, head[2] - 3.7 - c], [1.8 + c * 0.25, 1.6 + c * 0.15, 1.4 + c * 0.2], Mat::Skin));
         }
-        (6..=12, true) => {
+        (6..=15, true) => {
             let c = CHIN.with(|c| c.get());
             p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.5 + c * 0.4], Mat::Skin));
             p.push(boxy([0.0, head[1] + 1.5 + c * 0.2, head[2] - 3.5 - c * 0.5], [3.1 + c * 0.25, 2.2 + c * 0.1, 1.5 + c * 0.5], 0.9, Mat::Skin));
             p.push(boxy([0.0, head[1] + 2.3 + c * 0.3, head[2] - 4.4 - c], [1.9 + c * 0.2, 1.5, 0.9 + c * 0.2], 0.6, Mat::Skin));
+        }
+        // a heart: a broad flat front, wide at the cheeks, narrowing to a small chin (his blunter), in the flat face
+        // material
+        (13..=15, _) => {
+            p.push(ell([0.0, head[1] + 1.7, head[2] - 0.4], [4.8, 2.7, 2.8], Mat::Face));
+            let tip = if male { 1.6 } else { 0.9 };
+            p.push(tube([0.0, head[1] + 1.9, head[2] - 1.2], [0.0, head[1] + 2.4, head[2] - 3.9], 4.0, tip, Mat::Face));
         }
         (_, false) => p.push(ell([0.0, head[1] + 1.6, head[2] - 1.2], [4.2, 2.9, 3.7], Mat::Skin)),
         (_, true) => {
@@ -1414,7 +1454,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
     let new_head = build.head();
-    let grow = HEAD_GROW;
+    let grow = head_grow();
     let squash = |v: V3| [v[0] * build.xy, v[1] * build.xy, v[2] * build.z];
     let pose = &Pose { shift: mul(pose.shift, build.shift), ..*pose };
     // A pose that says nothing of the chest has its waist's bend shared up the spine, so every lean, twist and
