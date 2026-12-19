@@ -397,11 +397,14 @@ fn main() {
         for (d, name) in people::DESIGNS.iter().enumerate() {
             for (class, look, male) in &who {
                 people::set_design(d as u8, *male);
+                let ev = |k: &str, v: f32| std::env::var(k).ok().and_then(|x| x.parse().ok()).unwrap_or(v);
+                let wide = people::Build { xy: ev("WIDE_XY", people::WIDE.xy), ..people::WIDE };
+                people::set_wide_head(ev("WIDE_HEAD", 1.2));
                 people::set_chin(std::env::var("CHIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0));
                 let mut pose = people::Pose::default();
                 let f = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
                 pose.turn[people::HEAD] = [f("TILT"), 0.0, f("YAW")];
-                let (rgba, w, h) = grow::preview(&people::grounded(&people::person(look, &pose, if d == 15 { &people::SLIM } else if d == 16 { &people::WIDE } else { &people::MID }), 56, 56, 62).0, 1, [70, 120, 60]);
+                let (rgba, w, h) = grow::preview(&people::grounded(&people::person(look, &pose, if d == 15 { &people::SLIM } else if d == 16 { &wide } else { &people::MID }), 56, 56, 62).0, 1, [70, 120, 60]);
                 susuki::render::write_png(Path::new(&format!("{dir}/{d}-{name}-{class}.png")), &rgba, w as u32, h as u32).expect("write preview");
             }
         }

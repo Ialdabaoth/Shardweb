@@ -590,7 +590,7 @@ const HAIR_GROW: f32 = 1.3;
 pub fn on_head(v: V3, head: V3, new_head: V3) -> V3 {
     const CHIN: f32 = 4.0;
     let g = head_grow();
-    let wide = if DESIGN.with(|d| d.get()).0 == 16 { 1.2 } else { 1.0 };
+    let wide = if DESIGN.with(|d| d.get()).0 == 16 { WIDE_HEAD.with(|w| w.get()) } else { 1.0 };
     let d = sub(v, head);
     let z = g * d[2].max(-CHIN) + HAIR_GROW * (d[2] + CHIN).min(0.0);
     [new_head[0] + d[0] * g * wide, new_head[1] + d[1] * g, new_head[2] + z]
@@ -815,6 +815,13 @@ thread_local! {
 pub fn set_chin(c: f32) {
     CHIN.with(|d| d.set(c));
 }
+thread_local! {
+    /// How much wider than its size the wide design's head is (candidates only).
+    static WIDE_HEAD: std::cell::Cell<f32> = const { std::cell::Cell::new(1.2) };
+}
+pub fn set_wide_head(k: f32) {
+    WIDE_HEAD.with(|w| w.set(k));
+}
 pub fn set_design(style: u8, male: bool) {
     DESIGN.with(|d| d.set((style, male)));
 }
@@ -878,7 +885,14 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         // the figures would give us more resolution"): two crisp rows: a dark top two px wide
         // over a three-px iris, so the outer top corner is open and nothing is smudged; a light on the inside
         (16, _) => {
-            let mut e = if std::env::var("EYE").is_ok_and(|v| v == "2") {
+            let eye = std::env::var("EYE").unwrap_or_default();
+            // (Heph 2026-12-19: "try more whites, but try at least a 2x2px iris"): w1 a white on the outside,
+            // w2 a white either side; a dark top over the whole eye, its outer corner left open
+            let mut e = if eye == "w1" {
+                vec![(-3, 0, dark), (-2, 0, dark), (-4, -1, white), (-3, -1, iris[0]), (-2, -1, iris[1]), (-4, -2, white), (-3, -2, iris[1]), (-2, -2, iris[2])]
+            } else if eye == "w2" {
+                vec![(-4, 0, dark), (-3, 0, dark), (-2, 0, dark), (-5, -1, white), (-4, -1, iris[0]), (-3, -1, iris[1]), (-2, -1, white), (-5, -2, white), (-4, -2, iris[1]), (-3, -2, iris[2]), (-2, -2, white)]
+            } else if eye == "2" {
                 vec![(-3, 0, dark), (-2, 0, dark), (-3, -1, iris[0]), (-2, -1, iris[1])]
             } else {
                 vec![(-3, 0, dark), (-2, 0, dark), (-4, -1, iris[0]), (-3, -1, iris[1]), (-2, -1, mix(iris[2], white, 0.4))]
