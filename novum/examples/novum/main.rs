@@ -3131,7 +3131,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
                 plants.push(n);
             }
         }
-        player = Some(Player { walk: pw, idle: pi, monk: class.is_none(), busy: None, park: 0.0, moving: false, blocks, plants, aimed: Vec::new(), clock: 0.0 });
+        player = Some(Player { walk: pw, idle: pi, monk: class.is_none(), busy: None, park: 0.0, moving: false, blocks, plants, aimed: Vec::new(), clock: 0.0, aim: 0.0, pivot: [0.0, 0.0] });
     }
     if !who.is_empty() {
         let mut at = [centre[0] - 64.0, centre[1] + 34.0];
@@ -3302,6 +3302,9 @@ struct Player {
     plants: Vec<usize>,
     /// Where each of the caster's things was last put after turning it to his aim (see `Meadow::run`).
     aimed: Vec<[f32; 2]>,
+    /// The way the casting under way is turned (every class's moves are made along +x), and the spot it is turned about.
+    aim: f32,
+    pivot: [f32; 2],
     /// `--bench` only: the stand-in player's clock.
     clock: f32,
 }
@@ -3395,9 +3398,12 @@ impl Meadow {
             if let (Some(pl), Some((spell, ..))) = (&mut self.player, &mut self.mage) {
                 if pl.busy.is_some_and(|end| spell.t() + dt >= end) {
                     pl.busy = None;
-                    self.pos = spell.at();
+                    let (at, (sn, cs)) = (spell.at(), pl.aim.sin_cos());
+                    let d = [at[0] - pl.pivot[0], at[1] - pl.pivot[1]];
+                    self.pos = [pl.pivot[0] + d[0] * cs - d[1] * sn, pl.pivot[1] + d[0] * sn + d[1] * cs];
                 }
                 if pl.busy.is_none() {
+                    pl.pivot = self.pos;
                     spell.set_t(pl.park);
                     spell.move_to(self.pos, false);
                     let n = [keys.primary, keys.secondary, keys.skills[0], keys.skills[1], keys.skills[2]].iter().position(|&b| b);
@@ -3407,6 +3413,9 @@ impl Meadow {
                         spell.only(n);
                         spell.move_to(self.pos, true);
                         spell.set_t(from);
+                        // every move goes the way its caster faces (Heph 2026-12-19)
+                        // (the White Mage's castings are made facing the camera, the others' along +x)
+                        pl.aim = self.turn + if matches!(spell, Caster::White(_)) { 0.0 } else { std::f32::consts::FRAC_PI_2 };
                         if let Caster::Black(s) = spell {
                             // it goes the way he faces, and the world is in its way: ground that rises, boulders, trunks
                             s.aim = self.turn + std::f32::consts::FRAC_PI_2;
@@ -3539,12 +3548,13 @@ impl Meadow {
             }
             spell.step(scene, dt);
             let mut aim = 0.0;
-            if let (Caster::Black(s), Some(pl)) = (&*spell, &mut self.player) {
-                // the spell was made along +x: all of it is turned about him to the way he aimed. (What the spell did
-                // not move this frame is where it was put last frame, and is left there.)
-                aim = s.aim;
+            let mut about = spell.at();
+            if let Some(pl) = &mut self.player {
+                // the spell was made along +x: all of it is turned about its caster to the way they aimed. (What the
+                // spell did not move this frame is where it was put last frame, and is left there.)
+                aim = pl.aim;
+                about = pl.pivot;
                 let (sn, cs) = aim.sin_cos();
-                let about = s.at;
                 let turned = |p: [f32; 2]| [about[0] + (p[0] - about[0]) * cs - (p[1] - about[1]) * sn, about[1] + (p[0] - about[0]) * sn + (p[1] - about[1]) * cs];
                 pl.aimed.resize(*last - *first, AWAY);
                 for (o, was) in scene.objects[*first..*last].iter_mut().zip(pl.aimed.iter_mut()) {
@@ -3553,14 +3563,24 @@ impl Meadow {
                     }
                     *was = o.pos;
                 }
-                for &m in s.mages.iter().chain(&s.rings) {
+                let bodies: Vec<usize> = match &*spell {
+                    Caster::Black(s) => s.mages.iter().chain(&s.rings).copied().collect(),
+                    Caster::White(b) => {
+                        // (her casting never sets her turn itself)
+                        scene.objects[b.mage].turn = 0.0;
+                        vec![b.mage]
+                    }
+                    Caster::Red(r) => vec![r.obj],
+                    Caster::Monk(m) => vec![m.obj],
+                };
+                for m in bodies {
                     scene.objects[m].turn += aim;
                 }
                 for l in &mut scene.lights {
                     l.pos = turned(l.pos);
                 }
                 // where fire has just scorched the ground, what grew there is gone
-                for m in s.fire.laid.iter().filter(|m| m.3 == 0 && m.2 < 0.25) {
+                for m in (if let Caster::Black(s) = &*spell { &s.fire.laid[..] } else { &[] }).iter().filter(|m| m.3 == 0 && m.2 < 0.25) {
                     let (c, r) = (turned(m.0), 13.0 * m.1.max(0.7));
                     for &g in &pl.plants {
                         let o = &mut scene.objects[g];
@@ -3571,7 +3591,9 @@ impl Meadow {
                 }
             }
             let (aim_sn, aim_cs) = aim.sin_cos();
-            let at = spell.at();
+            let raw = spell.at();
+            let turned = |p: [f32; 2]| [about[0] + (p[0] - about[0]) * aim_cs - (p[1] - about[1]) * aim_sn, about[1] + (p[0] - about[0]) * aim_sn + (p[1] - about[1]) * aim_cs];
+            let at = turned(raw);
             let white = matches!(spell, Caster::White(_));
             *base = (self.land.stand(at[0], at[1]) + 1.5) * self.spacing;
             for o in &mut scene.objects[*first..*last] {
@@ -3616,13 +3638,14 @@ impl Meadow {
                     scene.pushers.push(susuki::scene::Pusher { pos: at, radius: br * 1.1, strength: -0.35 });
                 }
                 if rt >= chop && rt < chop + 0.5 {
-                    scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 20.0, at[1]], radius: 20.0 + 30.0 * ((rt - chop) * 4.0).min(1.0), strength: -1.0 });
+                    scene.pushers.push(susuki::scene::Pusher { pos: [at[0] + 20.0 * aim_cs, at[1] + 20.0 * aim_sn], radius: 20.0 + 30.0 * ((rt - chop) * 4.0).min(1.0), strength: -1.0 });
                 }
                 if rt >= a0 && rt < a1 {
                     scene.pushers.push(susuki::scene::Pusher { pos: at, radius: 46.0, strength: -0.5 });
                 }
             } else if let Caster::Monk(m) = spell {
                 for &(p, radius, strength) in &m.forces {
+                    let p = turned(p);
                     if strength != 0.0 {
                         scene.pushers.push(susuki::scene::Pusher { pos: p, radius, strength });
                     }
@@ -3645,7 +3668,7 @@ impl Meadow {
                     mobs.push(p);
                 }
             }
-            let lead = if white || self.player.as_ref().is_some_and(|p| p.busy.is_none()) { 0.0 } else if let Caster::Monk(m) = spell { m.at[0] + MonkCast::LEAP * 0.5 - at[0] } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
+            let lead = if white || self.player.as_ref().is_some_and(|p| p.busy.is_none()) { 0.0 } else if let Caster::Monk(m) = spell { m.at[0] + MonkCast::LEAP * 0.5 - raw[0] } else if matches!(spell, Caster::Red(_)) { 30.0 } else { 44.0 };
             let quick = if self.player.is_some() { 5.0 } else { 3.0 };
             self.look = [self.look[0] + (at[0] + lead * aim_cs - self.look[0]) * (dt * quick).min(1.0), self.look[1] + (at[1] + lead * aim_sn - self.look[1]) * (dt * quick).min(1.0)];
         }
