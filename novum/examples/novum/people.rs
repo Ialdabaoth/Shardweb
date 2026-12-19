@@ -783,6 +783,13 @@ thread_local! {
     /// (Heph 2026-12-19: "different face and head design candidates, male and female"). `FACES=` in growexport.
     static DESIGN: std::cell::Cell<(u8, bool)> = const { std::cell::Cell::new((0, false)) };
 }
+thread_local! {
+    /// How much longer and stronger than round two's the lower face is, in slices (candidates only).
+    static CHIN: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+pub fn set_chin(c: f32) {
+    CHIN.with(|d| d.set(c));
+}
 pub fn set_design(style: u8, male: bool) {
     DESIGN.with(|d| d.set((style, male)));
 }
@@ -1059,12 +1066,17 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
         // round two: the game's head, a little chin for her, a jaw for him
         (6..=8, false) => {
-            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.4], Mat::Skin));
-            p.push(ell([0.0, head[1] + 2.2, head[2] - 3.7], [1.8, 1.6, 1.4], Mat::Skin));
+            let c = CHIN.with(|c| c.get());
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.4 + c * 0.4], Mat::Skin));
+            // the jaw's sides running down to a chin that comes forward
+            p.push(ell([0.0, head[1] + 1.9, head[2] - 3.0 - c * 0.5], [3.0 + c * 0.2, 2.2, 1.6 + c * 0.3], Mat::Skin));
+            p.push(ell([0.0, head[1] + 2.2 + c * 0.25, head[2] - 3.7 - c], [1.8 + c * 0.25, 1.6 + c * 0.15, 1.4 + c * 0.2], Mat::Skin));
         }
         (6..=8, true) => {
-            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0], [4.3, 2.9, 3.5], Mat::Skin));
-            p.push(boxy([0.0, head[1] + 1.5, head[2] - 3.5], [3.1, 2.2, 1.5], 0.9, Mat::Skin));
+            let c = CHIN.with(|c| c.get());
+            p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.5 + c * 0.4], Mat::Skin));
+            p.push(boxy([0.0, head[1] + 1.5 + c * 0.2, head[2] - 3.5 - c * 0.5], [3.1 + c * 0.25, 2.2 + c * 0.1, 1.5 + c * 0.5], 0.9, Mat::Skin));
+            p.push(boxy([0.0, head[1] + 2.3 + c * 0.3, head[2] - 4.4 - c], [1.9 + c * 0.2, 1.5, 0.9 + c * 0.2], 0.6, Mat::Skin));
         }
         (_, false) => p.push(ell([0.0, head[1] + 1.6, head[2] - 1.2], [4.2, 2.9, 3.7], Mat::Skin)),
         (_, true) => {
@@ -1432,7 +1444,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             Part { shape: Shape::Moved(Box::new(shape), moves[bone].inverse()), mat: q.mat }
         })
         .collect();
-    let mut face = if design == 0 { mood_face(look.iris, pose.mood) } else { design_face(design, male, look.iris, look.pal.hair, look.pal.skin).into_iter().map(|f| (f.0, f.1 + lift, f.2)).collect() };
+    let mut face = if design == 0 { mood_face(look.iris, pose.mood) } else { design_face(design, male, look.iris, look.pal.hair, look.pal.skin).into_iter().map(|f| (f.0, f.1 + lift - (f.1 <= -3 && CHIN.with(|c| c.get()) >= 1.5) as i32, f.2)).collect() };
     if look.glasses {
         // round rims over the eyes and a bridge between, a glint on one lens
         let rim = look.pal.trim[2];

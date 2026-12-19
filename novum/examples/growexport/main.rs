@@ -397,6 +397,7 @@ fn main() {
         for (d, name) in people::DESIGNS.iter().enumerate() {
             for (class, look, male) in &who {
                 people::set_design(d as u8, *male);
+                people::set_chin(std::env::var("CHIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0));
                 let mut pose = people::Pose::default();
                 let f = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
                 pose.turn[people::HEAD] = [f("TILT"), 0.0, f("YAW")];
