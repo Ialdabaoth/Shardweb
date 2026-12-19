@@ -507,7 +507,7 @@ impl Figure {
         for &(u, v, c) in face {
             let x = hx + u;
             // (a bigger, flatter head leaning back shows more slices to a screen row: one slice a row there)
-            let step = if matches!(DESIGN.with(|d| d.get()).0, 14 | 15) { 1.0 } else { 1.5 };
+            let step = if matches!(DESIGN.with(|d| d.get()).0, 14..=16) { 1.0 } else { 1.5 };
             let top = hz + up + (v as f32 * step).round() as i32;
             let bottom = hz + up + ((v - 1) as f32 * step).round() as i32 + 1;
             for z in bottom.min(top)..=top {
@@ -565,6 +565,8 @@ pub const TALL: Build = Build { z: 1.95, xy: 1.32, shift: 2.2, detail: true, bol
 pub const MID: Build = Build { z: 1.32, xy: 1.16, shift: 1.6, detail: true, bold: 1.0 };
 /// The reference sheet's body (Heph 2026-12-19, "replicate some of the body shape cues"): slimmer, shoulders about
 /// a head wide, nothing flared, longer straight legs under a big head.
+/// Wider all round (Heph 2026-12-19: "widening the figures would give us more resolution to work with").
+pub const WIDE: Build = Build { z: 1.38, xy: 1.3, shift: 1.6, detail: true, bold: 0.5 };
 pub const SLIM: Build = Build { z: 1.38, xy: 1.06, shift: 1.6, detail: true, bold: 0.5 };
 
 impl Build {
@@ -588,15 +590,16 @@ const HAIR_GROW: f32 = 1.3;
 pub fn on_head(v: V3, head: V3, new_head: V3) -> V3 {
     const CHIN: f32 = 4.0;
     let g = head_grow();
+    let wide = if DESIGN.with(|d| d.get()).0 == 16 { 1.2 } else { 1.0 };
     let d = sub(v, head);
     let z = g * d[2].max(-CHIN) + HAIR_GROW * (d[2] + CHIN).min(0.0);
-    [new_head[0] + d[0] * g, new_head[1] + d[1] * g, new_head[2] + z]
+    [new_head[0] + d[0] * g * wide, new_head[1] + d[1] * g, new_head[2] + z]
 }
 /// HEAD_GROW, or a bigger head for the candidates that try the reference's proportions (about a third of the
 /// height).
 pub fn head_grow() -> f32 {
     match DESIGN.with(|d| d.get()).0 {
-        14 | 15 => 1.15,
+        14..=16 => 1.15,
         _ => HEAD_GROW,
     }
 }
@@ -815,7 +818,7 @@ pub fn set_chin(c: f32) {
 pub fn set_design(style: u8, male: bool) {
     DESIGN.with(|d| d.set((style, male)));
 }
-pub const DESIGNS: [&str; 16] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites", "corner-soft", "corner-round", "clear", "clear-flat", "heart", "heart-big", "heart-slim"];
+pub const DESIGNS: [&str; 17] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites", "corner-soft", "corner-round", "clear", "clear-flat", "heart", "heart-big", "heart-slim", "wide"];
 
 /// A candidate face, in final px (x from the middle line between px -1 and 0, rows down from the eye line).
 fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp) -> Vec<(i32, i32, [u8; 3])> {
@@ -871,12 +874,28 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         // the eyes; a hint of mouth
         (13..=15, false) => vec![(-3, 0, dark), (-2, 0, dark), (-3, -1, iris[0]), (-2, -1, iris[1]), (-4, -2, mix(skin[2], BLUSH, 0.25))],
         (13..=15, true) => vec![(-4, 2, softbrow), (-3, 2, softbrow), (-2, 2, softbrow), (-3, 0, dark), (-2, 0, dark), (-3, -1, iris[0]), (-2, -1, iris[1])],
+        // wider figures (Heph 2026-12-19: "You tend towards geometrically ... Square or triangular eyes"; "widening
+        // the figures would give us more resolution"): two crisp rows: a dark top two px wide
+        // over a three-px iris, so the outer top corner is open and nothing is smudged; a light on the inside
+        (16, _) => {
+            let mut e = if std::env::var("EYE").is_ok_and(|v| v == "2") {
+                vec![(-3, 0, dark), (-2, 0, dark), (-3, -1, iris[0]), (-2, -1, iris[1])]
+            } else {
+                vec![(-3, 0, dark), (-2, 0, dark), (-4, -1, iris[0]), (-3, -1, iris[1]), (-2, -1, mix(iris[2], white, 0.4))]
+            };
+            if male {
+                e.extend([(-4, 2, softbrow), (-3, 2, softbrow), (-2, 2, softbrow)]);
+            } else {
+                e.push((-5, -3, mix(skin[2], BLUSH, 0.25)));
+            }
+            e
+        }
         // Tactics: two-px tall eyes with a light on top, no nose, no mouth
         (5, false) => vec![(-3, 0, iris[1]), (-2, 0, iris[0]), (-3, -1, iris[0]), (-2, -1, iris[0])],
         (_, _) => vec![(-3, 1, brow), (-2, 1, brow), (-3, 0, iris[0]), (-2, 0, iris[0]), (-3, -1, iris[0])],
     };
     let mut f = Vec::new();
-    if (13..=15).contains(&style) && !male {
+    if (13..=16).contains(&style) && !male {
         for x in -5..=4 {
             f.push((x, 2, mix(skin[2], skin[1], 0.6)));
         }
@@ -900,8 +919,8 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         (3, true) => f.push((0, -2, lip)),
         (4, false) => f.push((0, -3, MOUTH)),
         (4, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
-        (6..=15, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
-        (6..=15, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
+        (6..=16, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
+        (6..=16, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
         _ => {}
     }
     f
@@ -931,7 +950,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         3 => (1.0, 0.6, 0),
         4 => (1.6, 0.55, 0),
         6..=12 => (1.6, 0.5, 0),
-        13..=15 => (1.6, 0.45, 0),
+        13..=16 => (1.6, 0.45, 0),
         _ => (0.0, 1.0, 0),
     };
     let mut p = Vec::new();
@@ -1120,14 +1139,14 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(boxy([0.0, head[1] + 1.6, head[2] - 3.4], [3.8, 2.3, 1.7], 0.6, Mat::Skin));
         }
         // round two: the game's head, a little chin for her, a jaw for him
-        (6..=15, false) => {
+        (6..=16, false) => {
             let c = CHIN.with(|c| c.get());
             p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.4 + c * 0.4], Mat::Skin));
             // the jaw's sides running down to a chin that comes forward
             p.push(ell([0.0, head[1] + 1.9, head[2] - 3.0 - c * 0.5], [3.0 + c * 0.2, 2.2, 1.6 + c * 0.3], Mat::Skin));
             p.push(ell([0.0, head[1] + 2.2 + c * 0.25, head[2] - 3.7 - c], [1.8 + c * 0.25, 1.6 + c * 0.15, 1.4 + c * 0.2], Mat::Skin));
         }
-        (6..=15, true) => {
+        (6..=16, true) => {
             let c = CHIN.with(|c| c.get());
             p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.5 + c * 0.4], Mat::Skin));
             p.push(boxy([0.0, head[1] + 1.5 + c * 0.2, head[2] - 3.5 - c * 0.5], [3.1 + c * 0.25, 2.2 + c * 0.1, 1.5 + c * 0.5], 0.9, Mat::Skin));
@@ -1135,7 +1154,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         }
         // a heart: a broad flat front, wide at the cheeks, narrowing to a small chin (his blunter), in the flat face
         // material
-        (13..=15, _) => {
+        (13..=16, _) => {
             p.push(ell([0.0, head[1] + 1.7, head[2] - 0.4], [4.8, 2.7, 2.8], Mat::Face));
             let tip = if male { 1.6 } else { 0.9 };
             p.push(tube([0.0, head[1] + 1.9, head[2] - 1.2], [0.0, head[1] + 2.4, head[2] - 3.9], 4.0, tip, Mat::Face));
@@ -1203,6 +1222,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
     tag!(TORSO);
     let hh = [8.0, 3.2, 3.0];
     let (sw, hw) = (0.9 * build.bold, 0.6 * build.bold);
+    let shaped = design == 16;
     let hand = [5.4 + sw, 1.5, 12.0];
     let lhand = [-5.3 - sw, 1.1, 12.2];
     match look.tool {
@@ -1319,7 +1339,13 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(tube(add(w, [-sx * 0.2, -0.3, 1.2]), add(w, [-sx * 0.3, -0.4, 2.2]), 1.35, 1.3, Mat::Bronze));
         }
         let elbow = [sx * (4.8 + sw), 0.1, 15.6];
-        p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, fr.0 + 0.4 * build.bold, fr.1, fore));
+        if shaped {
+            // a slim wrist, the forearm swelling toward the elbow
+            p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, fr.0 * 0.75, fr.1 * 0.95, fore));
+            p.push(ell(add(elbow, [sx * 0.1, 0.2, -1.4]), [fr.1 * 1.05, fr.1 * 1.0, 1.5], fore));
+        } else {
+            p.push(tube(add(w, [-sx * 0.3, -0.4, 2.0]), elbow, fr.0 + 0.4 * build.bold, fr.1, fore));
+        }
         tag!(lower);
         if sleeve != Mat::Skin {
             p.push(tube(elbow, add(elbow, [0.0, 0.0, 0.8]), 1.5, 1.5, sleeve));
@@ -1327,7 +1353,13 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             // a bangle above the elbow
             p.push(tube(add(elbow, [0.0, 0.0, 1.0]), add(elbow, [0.0, 0.0, 1.6]), 1.3, 1.3, Mat::Bronze));
         }
-        p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * (3.9 + sw * 0.8), 0.0, 18.6], 1.2, 1.3, sleeve));
+        if shaped {
+            // the upper arm narrow at the elbow, a round shoulder over it
+            p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * (3.9 + sw * 0.8), 0.0, 18.6], 1.0, 1.35, sleeve));
+            p.push(ell([sx * (4.1 + sw * 0.8), 0.0, 17.6], [1.45, 1.35, 1.6], sleeve));
+        } else {
+            p.push(tube(add(elbow, [0.0, 0.0, 0.6]), [sx * (3.9 + sw * 0.8), 0.0, 18.6], 1.2, 1.3, sleeve));
+        }
         if outfit == O::Plate {
             // a pauldron with a bright rim
             p.push(tube([sx * (4.0 + sw * 0.8), 0.0, 17.6], [sx * (4.2 + sw * 0.8), 0.0, 18.0], 2.5, 2.5, Mat::Bronze));
@@ -1443,13 +1475,25 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         } else {
             p.push(tube([fx, 0.2, 1.4], ankle, 1.6 * big.min(1.0) + flare, 1.65 * big.min(1.0) + flare, if outfit == O::Plate { Mat::Iron } else { Mat::Boots }));
         }
-        p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8 * baggy, (1.45 * big.min(1.0) + flare) * baggy, shin_mat));
+        if shaped && outfit != O::Silk {
+            // a shin that swells into the calf behind and narrows to the ankle
+            p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.35 * baggy, (1.0 * big.min(1.0) + flare) * baggy, shin_mat));
+            p.push(ell(add(knee, [sx * 0.2, -0.5, -1.2]), [1.6 * baggy, 1.5 * baggy, 1.6], shin_mat));
+        } else {
+            p.push(tube(knee, add(ankle, [0.0, 0.0, 0.8]), 1.8 * baggy, (1.45 * big.min(1.0) + flare) * baggy, shin_mat));
+        }
         tag!(shin);
         if outfit == O::Plate {
             p.push(ell(add(knee, [0.0, 0.9, 0.2]), [1.4, 1.0, 1.2], Mat::Bronze));
             tag!(shin);
         }
-        p.push(tube(hip, knee, 1.6 * baggy, 1.8 * baggy, Mat::Trousers));
+        if shaped && outfit != O::Silk {
+            // a thigh full at the hip, tapering to a narrow knee
+            p.push(tube(hip, knee, 2.0 * baggy, 1.3 * baggy, Mat::Trousers));
+            p.push(ell(add(hip, [sx * 0.5, 0.3, -1.6]), [1.9 * baggy, 1.8 * baggy, 2.0], Mat::Trousers));
+        } else {
+            p.push(tube(hip, knee, 1.6 * baggy, 1.8 * baggy, Mat::Trousers));
+        }
         tag!(thigh);
     }
     // chibi: the head a size up and set lower, the body shorter (about three heads in all)
