@@ -793,7 +793,7 @@ pub fn set_chin(c: f32) {
 pub fn set_design(style: u8, male: bool) {
     DESIGN.with(|d| d.set((style, male)));
 }
-pub const DESIGNS: [&str; 9] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites"];
+pub const DESIGNS: [&str; 11] = ["now", "mana", "ghibli", "bead", "toriyama", "tactics", "soft-small", "soft-round", "soft-whites", "corner-soft", "corner-round"];
 
 /// A candidate face, in final px (x from the middle line between px -1 and 0, rows down from the eye line).
 fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp) -> Vec<(i32, i32, [u8; 3])> {
@@ -831,6 +831,13 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         (7, true) => vec![(-4, 1, softbrow), (-3, 1, softbrow), (-2, 1, softbrow), (-3, 0, dark), (-2, 0, dark), (-3, -1, lid), (-2, -1, iris[1]), (-1, -1, shade)],
         (8, false) => vec![(-4, 1, lid), (-3, 1, lid), (-2, 1, lid), (-4, 0, offwhite), (-3, 0, dark), (-2, 0, dark), (-4, -1, offwhite), (-3, -1, iris[1]), (-2, -1, dark), (-4, -2, cheek)],
         (8, true) => vec![(-4, 1, softbrow), (-3, 1, softbrow), (-2, 1, softbrow), (-4, 0, offwhite), (-3, 0, dark), (-2, 0, iris[1]), (-1, -1, shade)],
+        // I with the eye's outer top corner softened (Heph 2026-12-19: "softer outer-upper corners"): 9 the corner
+        // px half way to skin and the lid line stopping short of it; 10 the corner px given back to the skin
+        // altogether, shaded like the lid, so the eye's top slopes down outward
+        (9, false) => vec![(-3, 1, lid), (-2, 1, lid), (-4, 0, mix(offwhite, lid, 0.6)), (-3, 0, dark), (-2, 0, dark), (-4, -1, offwhite), (-3, -1, iris[1]), (-2, -1, dark), (-4, -2, cheek)],
+        (9, true) => vec![(-4, 1, mix(softbrow, skin[2], 0.5)), (-3, 1, softbrow), (-2, 1, softbrow), (-4, 0, mix(offwhite, lid, 0.6)), (-3, 0, dark), (-2, 0, iris[1]), (-1, -1, shade)],
+        (10, false) => vec![(-3, 1, lid), (-2, 1, lid), (-4, 0, lid), (-3, 0, mix(dark, iris[1], 0.35)), (-2, 0, dark), (-4, -1, offwhite), (-3, -1, iris[1]), (-2, -1, dark), (-4, -2, cheek)],
+        (10, true) => vec![(-3, 1, softbrow), (-2, 1, softbrow), (-4, 0, mix(softbrow, skin[2], 0.55)), (-3, 0, dark), (-2, 0, iris[1]), (-4, -1, mix(offwhite, skin[2], 0.5)), (-1, -1, shade)],
         // Tactics: two-px tall eyes with a light on top, no nose, no mouth
         (5, false) => vec![(-3, 0, iris[1]), (-2, 0, iris[0]), (-3, -1, iris[0]), (-2, -1, iris[0])],
         (_, _) => vec![(-3, 1, brow), (-2, 1, brow), (-3, 0, iris[0]), (-2, 0, iris[0]), (-3, -1, iris[0])],
@@ -846,8 +853,8 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
         (3, true) => f.push((0, -2, lip)),
         (4, false) => f.push((0, -3, MOUTH)),
         (4, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
-        (6..=8, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
-        (6..=8, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
+        (6..=10, false) => f.push((0, -3, mix(lip, MOUTH, 0.5))),
+        (6..=10, true) => f.extend([(-1, -3, lip), (0, -3, lip)]),
         _ => {}
     }
     f
@@ -876,7 +883,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         2 => (2.2, 0.35, 0),
         3 => (1.0, 0.6, 0),
         4 => (1.6, 0.55, 0),
-        6..=8 => (1.6, 0.5, 0),
+        6..=10 => (1.6, 0.5, 0),
         _ => (0.0, 1.0, 0),
     };
     let mut p = Vec::new();
@@ -1065,14 +1072,14 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
             p.push(boxy([0.0, head[1] + 1.6, head[2] - 3.4], [3.8, 2.3, 1.7], 0.6, Mat::Skin));
         }
         // round two: the game's head, a little chin for her, a jaw for him
-        (6..=8, false) => {
+        (6..=10, false) => {
             let c = CHIN.with(|c| c.get());
             p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.4 + c * 0.4], Mat::Skin));
             // the jaw's sides running down to a chin that comes forward
             p.push(ell([0.0, head[1] + 1.9, head[2] - 3.0 - c * 0.5], [3.0 + c * 0.2, 2.2, 1.6 + c * 0.3], Mat::Skin));
             p.push(ell([0.0, head[1] + 2.2 + c * 0.25, head[2] - 3.7 - c], [1.8 + c * 0.25, 1.6 + c * 0.15, 1.4 + c * 0.2], Mat::Skin));
         }
-        (6..=8, true) => {
+        (6..=10, true) => {
             let c = CHIN.with(|c| c.get());
             p.push(ell([0.0, head[1] + 1.6, head[2] - 1.0 - c * 0.4], [4.3, 2.9, 3.5 + c * 0.4], Mat::Skin));
             p.push(boxy([0.0, head[1] + 1.5 + c * 0.2, head[2] - 3.5 - c * 0.5], [3.1 + c * 0.25, 2.2 + c * 0.1, 1.5 + c * 0.5], 0.9, Mat::Skin));
