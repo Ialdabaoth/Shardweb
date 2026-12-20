@@ -391,6 +391,39 @@ fn main() {
     // SKELETON=who:a,b,c prints a skeleton (from, to per bone) for those frames and stops. who: monk-kata,
     // red-kata, mage-cast, bless-cast, or a class name for its idle (fighter, thief, white-mage, black-mage,
     // green-mage, smith, monk, sage, red-mage, bard)
+    // ROUTINE=dir: every 4th frame of each attack routine, on the rebuilt folk (new-*) and the old body (old-*)
+    if let Ok(dir) = std::env::var("ROUTINE") {
+        let step: usize = std::env::var("STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        let routines: [(&str, people::Look, usize, fn(usize) -> people::Pose); 4] = [
+            ("monk", people::MONK, people::KATA_FRAMES, people::monk_kata),
+            ("bm", people::BLACK_MAGE, people::CAST_FRAMES, |k| people::cast_kata(k, true)),
+            ("wm", people::WHITE_MAGE, people::CAST_FRAMES, people::bless_kata),
+            ("rm", people::RED_MAGE, people::RED_FRAMES, people::red_kata),
+        ];
+        for old in [false, true] {
+            if old {
+                std::env::set_var("OLD_FOLK", "1");
+            }
+            for (name, look, n, f) in &routines {
+                if std::env::var("ROUTINE_ONLY").map_or(false, |o| o != *name) || (old && std::env::var("ROUTINE_NEW").is_ok()) {
+                    continue;
+                }
+                for k in (0..*n).step_by(step) {
+                    // ROUTINE_YAW: turn her (radians; "game" = side on as the game shows the Monk, plus her spin)
+                    let mut pose = f(k);
+                    let yaw = match std::env::var("ROUTINE_YAW").as_deref() {
+                        Ok("game") if *name == "monk" => 1.5708 + people::kata_motion(k as f32 / people::KATA_FPS).0,
+                        Ok(v) => v.parse().unwrap_or(0.0),
+                        _ => 0.0,
+                    };
+                    pose.turn[people::PELVIS][2] += yaw;
+                    let (rgba, w, h) = grow::preview(&people::grounded(&people::person(look, &pose, &people::MID), 64, 64, 84).0, 1, [70, 120, 60]);
+                    susuki::render::write_png(Path::new(&format!("{dir}/{}-{name}-{k:02}.png", if old { "old" } else { "new" })), &rgba, w as u32, h as u32).expect("write");
+                }
+            }
+        }
+        return;
+    }
     // FOLK_ANIM=dir: the rebuilt folk moving: idle, and walking four ways, one png a frame
     if let Ok(dir) = std::env::var("FOLK_ANIM") {
         use people::folk::Kit;

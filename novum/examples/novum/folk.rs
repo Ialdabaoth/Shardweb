@@ -274,8 +274,12 @@ fn legs(pose: &Pose, piv: &[V3; BONES]) -> Pose {
         calm.turn[th][0] = 0.0;
     }
     let mut out = *pose;
+    // a leg whose ankle is well above the other's is kicking or tucked, not standing: it is left as posed (Heph
+    // 2026-12-20 on the Monk: "a mess of random bending overs"; solving a kick for a planted foot bent it all wrong)
+    let low = ankle(pose, FOOT_L)[2].min(ankle(pose, FOOT_R)[2]);
     for (th, sn, ft) in [(THIGH_L, SHIN_L, FOOT_L), (THIGH_R, SHIN_R, FOOT_R)] {
         let posed = ankle(pose, ft);
+        let free = ((posed[2] - low - 3.0) / 3.0).clamp(0.0, 1.0);
         // how much of the thigh's spread the foot follows (1: all of it, a straight leg)
         let follow: f32 = std::env::var("FOLK_WIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5);
         let hip_at = crate::grow::dot(bone_moves(&calm, piv)[th].apply(piv[th]), side);
@@ -331,7 +335,10 @@ fn legs(pose: &Pose, piv: &[V3; BONES]) -> Pose {
             }
             q[2] = q[2].min(0.0);
         }
+        let qp = get(pose);
+        let q = [0, 1, 2].map(|j| q[j] + (qp[j] - q[j]) * free);
         set(&mut out, q);
+        out.turn[sn][1] = pose.turn[sn][1] * free;
         // the foot keeps the angle the pose gave it
         out.turn[ft][0] = pose.turn[ft][0] + (pose.turn[th][0] + pose.turn[sn][0]) - (out.turn[th][0] + out.turn[sn][0]);
         out.turn[ft][1] = pose.turn[ft][1] + (pose.turn[th][1] + pose.turn[sn][1]) - out.turn[th][1];
@@ -767,6 +774,18 @@ pub fn folk_as(kit: Kit, look: &Look, pose: &Pose) -> Figure {
         feats.insert(0, Feat { at: at(-2.5, eye_z), px: ring.clone(), reach: 3.4 });
         feats.insert(0, Feat { at: at(2.5, eye_z), px: ring, reach: 3.4 });
         feats.push(Feat { at: at(0.0, eye_z), px: vec![(-1, 0, rim), (0, 0, rim)], reach: 3.0 });
+    }
+    // a subtle anime nose (Heph 2026-12-20: "Is there room for subtle anime noses?"): one soft shade px just right
+    // of centre, halfway between the eyes and the mouth, as if the key light from the upper left cast it; FOLK_NOSE
+    // 0 none, 1 soft (default), 2 darker, 3 soft with a lit bridge px above it
+    let nose: u32 = std::env::var("FOLK_NOSE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let sk = look.pal.skin;
+    let nz = 36.3;
+    match nose {
+        1 => feats.push(Feat { at: at(0.4, nz), px: vec![(0, 0, mix(sk[1], sk[2], 0.55))], reach: 2.5 }),
+        2 => feats.push(Feat { at: at(0.4, nz), px: vec![(0, 0, sk[1])], reach: 2.5 }),
+        3 => feats.push(Feat { at: at(0.4, nz), px: vec![(-1, -1, sk[3]), (0, 0, mix(sk[1], sk[2], 0.55))], reach: 2.5 }),
+        _ => {}
     }
     feats.push(Feat { at: at(0.0, mz), px: if male { vec![(-1, 0, mouth), (0, 0, mouth)] } else { vec![(0, 0, mouth)] }, reach: 2.5 });
 

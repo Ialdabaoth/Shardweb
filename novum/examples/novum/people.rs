@@ -2297,85 +2297,91 @@ pub fn monk_kata(k: usize) -> Pose {
         p
     };
     // Every move is sold (Heph 2026-12-18: "really sell every motion"; "martial arts + ballet"): each has a
-    // wind-up, one long clean line held, and a follow-through.
-    // the preparation: up onto her toes, feet together, arms opening low to the sides
+    // wind-up, one long clean line held, and a follow-through. Re-authored for the rebuilt folk (Heph 2026-12-20:
+    // "Monk is just a mess of random bending overs"): the head is a third of her now, so any tip of the spine
+    // swings it about and shows the crown; the spine stays near upright and the limbs tell the move, and every
+    // line reads side on, which is how the game shows her.
+    // the salute: up onto her toes, feet together, both fists drawn back to the ribs
     let prep = set(&[
-        (THIGH_R, [0.0, 0.12, 0.0]), (THIGH_L, [0.0, -0.12, 0.0]), (FOOT_R, [-0.95, 0.0, 0.3]), (FOOT_L, [-0.95, 0.0, -0.3]),
-        (TORSO, [0.12, 0.0, 0.0]), (CHEST, [0.32, 0.0, 0.0]), (HEAD, [0.2, 0.0, 0.0]),
-        // (the salute every form opens with: both fists drawn back to the ribs, elbows behind her)
+        (THIGH_R, [0.0, 0.08, 0.0]), (THIGH_L, [0.0, -0.08, 0.0]), (FOOT_R, [-0.95, 0.0, 0.3]), (FOOT_L, [-0.95, 0.0, -0.3]),
+        (TORSO, [0.04, 0.0, 0.0]), (CHEST, [0.1, 0.0, 0.0]), (HEAD, [0.0, 0.0, 0.0]),
         (UPPER_R, [-0.65, 0.3, 0.0]), (LOWER_R, [1.75, 0.0, 0.0]), (UPPER_L, [-0.65, -0.3, 0.0]), (LOWER_L, [1.75, 0.0, 0.0]),
     ]);
-    // the plie she springs from: deep, wound up, arms wrapped across her
+    // the crouch she springs from: knees deep, back still tall, both fists cocked low at the hips
     let coil = Pose {
-        shift: [0.0, -0.5, 0.0],
+        shift: [0.0, -0.4, 0.0],
         ..set(&[
-            (THIGH_R, [1.1, 0.6, 0.0]), (THIGH_L, [1.1, -0.6, 0.0]), (SHIN_R, [-2.2, -0.25, 0.0]), (SHIN_L, [-2.2, 0.25, 0.0]),
-            (FOOT_R, [0.6, 0.0, 0.5]), (FOOT_L, [0.6, 0.0, -0.5]), (PELVIS, [0.0, 0.0, 0.6]), (TORSO, [-0.3, 0.0, 0.4]), (CHEST, [-0.35, 0.0, 0.5]), (HEAD, [0.4, 0.0, -0.7]),
-            // (loaded: the right fist cocked at the hip, the left palm folded across to cover it)
-            (UPPER_R, [-0.7, 0.35, 0.0]), (LOWER_R, [1.8, 0.0, 0.0]), (UPPER_L, [0.8, 0.75, 0.0]), (LOWER_L, [1.4, 0.0, -0.8]),
+            (THIGH_R, [1.3, 0.35, 0.0]), (THIGH_L, [1.3, -0.35, 0.0]), (SHIN_R, [-2.4, 0.0, 0.0]), (SHIN_L, [-2.4, 0.0, 0.0]),
+            (FOOT_R, [0.85, 0.0, 0.3]), (FOOT_L, [0.85, 0.0, -0.3]), (PELVIS, [0.0, 0.0, 0.2]), (TORSO, [-0.22, 0.0, 0.1]), (CHEST, [0.05, 0.0, 0.1]), (HEAD, [0.12, 0.0, -0.3]),
+            (UPPER_R, [-0.55, 0.3, 0.0]), (LOWER_R, [1.6, 0.0, 0.0]), (UPPER_L, [-0.55, -0.3, 0.0]), (LOWER_L, [1.6, 0.0, 0.0]),
         ])
     };
-    // in the air: a full side split, toes pointed, turning; the arms rounded over her head, then flung wide
-    let split = |open: f32| {
+    // in the air, spinning: balled up tight, knees to her chest, forearms crossed over them
+    let tuck = set(&[
+        (THIGH_R, [1.85, 0.15, 0.0]), (THIGH_L, [1.85, -0.15, 0.0]), (SHIN_R, [-2.5, 0.0, 0.0]), (SHIN_L, [-2.5, 0.0, 0.0]),
+        (FOOT_R, [-0.6, 0.0, 0.0]), (FOOT_L, [-0.6, 0.0, 0.0]), (TORSO, [-0.12, 0.0, 0.0]), (CHEST, [-0.05, 0.0, 0.0]), (HEAD, [0.1, 0.0, 0.0]),
+        (UPPER_R, [1.0, -0.35, 0.0]), (LOWER_R, [1.6, 0.0, 0.9]), (UPPER_L, [1.0, 0.35, 0.0]), (LOWER_L, [1.6, 0.0, -0.9]),
+    ]);
+    // ...and out of the spin into a flying kick: the right leg shot out straight ahead, the left folded under her,
+    // a fist guarding her chin and the other arm flung back
+    let fly = set(&[
+        (THIGH_R, [1.5, 0.08, 0.0]), (SHIN_R, [-0.05, 0.0, 0.0]), (FOOT_R, [-0.45, 0.0, 0.0]),
+        (THIGH_L, [0.25, -0.1, 0.0]), (SHIN_L, [-2.3, 0.0, 0.0]), (FOOT_L, [-0.7, 0.0, 0.0]),
+        (TORSO, [0.12, 0.0, 0.0]), (CHEST, [0.05, 0.0, 0.0]), (HEAD, [0.0, 0.0, 0.0]),
+        (UPPER_L, [1.0, -0.2, 0.0]), (LOWER_L, [1.8, 0.0, 0.0]), (UPPER_R, [-0.6, 0.45, 0.0]), (LOWER_R, [0.3, 0.0, 0.0]),
+    ]);
+    // landing into the punch: a long front stance, left knee over the toe and the back leg straight, the hips
+    // turned into a straight right punch at shoulder height while the left fist snaps back to the ribs; `hit`
+    // drives it past its mark for a frame
+    let punch = |hit: f32| Pose {
+        shift: [0.0, 1.8 + 0.8 * hit, 0.0],
+        ..set(&[
+            (THIGH_L, [0.9, -0.2, 0.0]), (SHIN_L, [-1.0, 0.05, 0.0]), (FOOT_L, [0.1, 0.0, -0.2]),
+            (THIGH_R, [-0.6, 0.2, 0.0]), (SHIN_R, [-0.1, 0.0, 0.0]), (FOOT_R, [0.6, 0.0, 0.5]),
+            (PELVIS, [0.0, 0.0, 0.35]), (TORSO, [-0.1 - 0.05 * hit, 0.0, 0.15]), (CHEST, [0.0, 0.0, 0.25]), (HEAD, [0.08, 0.0, -0.6]),
+            (UPPER_R, [1.55, 0.05, 0.0]), (LOWER_R, [0.1 * (1.0 - hit), 0.0, 0.0]), (UPPER_L, [-0.6, -0.3, 0.0]), (LOWER_L, [1.8, 0.0, 0.0]),
+        ])
+    };
+    // a breath in a wide horse stance, fists at her hips
+    let horse = set(&[
+        (THIGH_R, [0.85, 0.55, 0.0]), (THIGH_L, [0.85, -0.55, 0.0]), (SHIN_R, [-1.35, 0.0, 0.0]), (SHIN_L, [-1.35, 0.0, 0.0]),
+        (FOOT_R, [0.5, 0.0, 0.4]), (FOOT_L, [0.5, 0.0, -0.4]), (TORSO, [-0.05, 0.0, 0.0]), (CHEST, [0.05, 0.0, 0.0]), (HEAD, [0.0, 0.0, 0.0]),
+        (UPPER_R, [-0.5, 0.35, 0.0]), (LOWER_R, [1.7, 0.0, 0.0]), (UPPER_L, [-0.5, -0.35, 0.0]), (LOWER_L, [1.7, 0.0, 0.0]),
+    ]);
+    // the crane: up on the left leg, the right knee drawn high, one arm reaching on ahead and the other swept back
+    // behind, both rising (`w`) like wings (kept fore and aft: side on, arms out to the sides vanish behind her)
+    let crane = |w: f32| {
         set(&[
-            (THIGH_R, [0.1, 1.5, 0.0]), (THIGH_L, [0.1, -1.45, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]), (FOOT_L, [-0.8, 0.0, 0.0]),
-            (TORSO, [0.1, 0.0, 0.0]), (CHEST, [0.3, 0.0, 0.0]), (HEAD, [0.2, 0.0, 0.0]),
-            // (forearms crossed tight before her chest as she goes up, then both knife hands cut out and down
-            // along the line of the legs)
-            (UPPER_R, [1.0 - 0.75 * open, -0.45 + 1.8 * open, 0.0]), (LOWER_R, [1.6 - 1.5 * open, 0.0, 0.9 * (1.0 - open)]),
-            (UPPER_L, [1.0 - 0.75 * open, 0.45 - 1.8 * open, 0.0]), (LOWER_L, [1.6 - 1.5 * open, 0.0, -0.9 * (1.0 - open)]),
+            (THIGH_L, [0.05, -0.05, 0.0]), (FOOT_L, [-0.25, 0.0, -0.2]), (THIGH_R, [1.75, 0.15, 0.0]), (SHIN_R, [-2.1, 0.0, 0.0]), (FOOT_R, [-0.9, 0.0, 0.0]),
+            (TORSO, [0.04, 0.0, 0.0]), (CHEST, [0.08 + 0.06 * w, 0.0, 0.0]), (HEAD, [0.0, 0.0, 0.0]),
+            (UPPER_L, [0.8 + 1.1 * w, -0.25, 0.0]), (LOWER_L, [0.5 - 0.3 * w, 0.0, 0.0]), (UPPER_R, [-0.5 - 0.7 * w, 0.4, 0.0]), (LOWER_R, [0.3, 0.0, 0.0]),
         ])
     };
-    // the palm strike: a long lunge, front knee deep, the back leg one straight line with the body and the
-    // striking arm, the other arm thrown straight out behind; `hit` drives it past its mark for a frame
-    let palm = |hit: f32| Pose {
-        shift: [0.0, 2.4 + 1.2 * hit, 0.0],
-        ..set(&[
-            (THIGH_L, [1.05, -0.3, 0.0]), (SHIN_L, [-1.2, 0.1, 0.0]), (FOOT_L, [0.15, 0.0, -0.3]),
-            (THIGH_R, [-0.8, 0.3, 0.0]), (SHIN_R, [-0.1, 0.0, 0.0]), (FOOT_R, [0.65, 0.0, 0.5]),
-            // (the hips and shoulders turn INTO the strike: her right shoulder comes forward behind the palm)
-            (PELVIS, [0.0, 0.0, 0.3]), (TORSO, [-0.3 - 0.12 * hit, 0.0, 0.2]), (CHEST, [-0.12, 0.0, 0.35]), (HEAD, [0.35, 0.0, -0.5]),
-            // (the other hand snatched back to a fist at the ribs as the palm goes out: the pull that powers it)
-            (UPPER_R, [1.5, 0.0, 0.0]), (LOWER_R, [0.12 * (1.0 - hit), 0.0, 0.0]), (UPPER_L, [-0.75, -0.3, 0.0]), (LOWER_L, [1.8, 0.0, 0.0]),
-        ])
-    };
-    // bent over backwards from the knees and the waist; `w` wheels the arms through the hold
-    let lean = |w: f32| Pose {
-        // (the knees drive forward and the hips with them; the waist goes back and the chest arches further
-        // back over it, the head let fall: a bow drawn from knee to crown, not a plank tipped over)
-        shift: [0.0, 3.6, 0.0],
-        ..set(&[
-            (THIGH_R, [1.15, 0.38, 0.0]), (THIGH_L, [1.15, -0.38, 0.0]), (SHIN_R, [-2.05, -0.15, 0.0]), (SHIN_L, [-2.05, 0.15, 0.0]),
-            (FOOT_R, [0.9, 0.2, 0.4]), (FOOT_L, [0.9, -0.2, -0.4]), (TORSO, [0.8, 0.0, 0.0]), (CHEST, [0.75, 0.0, 0.0]), (HEAD, [0.25, 0.0, 0.0]),
-            (UPPER_R, [-0.6 + 1.6 * w, 1.1, 0.0]), (LOWER_R, [0.7, 0.0, 0.0]), (UPPER_L, [1.0 - 1.6 * w, -1.1, 0.0]), (LOWER_L, [0.7, 0.0, 0.0]),
-        ])
-    };
-    // the kick: the knee snatched up tight (the chamber), then the leg thrown straight up past her head, on
-    // her toe, leaning away from it; and it follows through down and back into an arabesque, the body tipped
-    // forward over the standing leg, one arm reaching on ahead
+    // the kick: the knee snatched up tight under a boxer's guard (the chamber), then the leg snapped straight out
+    // level ahead of her, on her standing toe (a leg thrown up past the head hides behind it at this size)
     let chamber = set(&[
-        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [1.7, 0.2, 0.0]), (SHIN_R, [-2.3, 0.0, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
-        (PELVIS, [0.0, 0.0, 0.25]), (TORSO, [-0.12, 0.0, 0.25]), (CHEST, [-0.2, 0.0, 0.3]), (HEAD, [0.3, 0.0, -0.7]),
-        // (a boxer's tight guard over the knee: both fists up before her)
+        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [1.75, 0.15, 0.0]), (SHIN_R, [-2.3, 0.0, 0.0]), (FOOT_R, [-0.7, 0.0, 0.0]),
+        (PELVIS, [0.0, 0.0, 0.2]), (TORSO, [-0.05, 0.0, 0.15]), (CHEST, [-0.04, 0.0, 0.2]), (HEAD, [0.08, 0.0, -0.4]),
         (UPPER_L, [1.1, -0.25, 0.0]), (LOWER_L, [1.5, 0.0, 0.0]), (UPPER_R, [0.75, 0.3, 0.0]), (LOWER_R, [1.75, 0.0, 0.0]),
     ]);
     let high = set(&[
-        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.95, 0.0, 0.0]), (THIGH_R, [2.75, 0.12, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
-        (TORSO, [0.3, 0.0, 0.0]), (CHEST, [0.35, 0.0, 0.0]), (HEAD, [-0.15, 0.0, 0.0]),
-        // (the guard stays home: left fist by her chin; the right arm whips down and back along the kicking leg)
+        (THIGH_L, [0.0, 0.1, 0.0]), (FOOT_L, [-0.95, 0.0, 0.0]), (THIGH_R, [1.85, 0.1, 0.0]), (SHIN_R, [-0.05, 0.0, 0.0]), (FOOT_R, [-0.6, 0.0, 0.0]),
+        (TORSO, [0.18, 0.0, 0.0]), (CHEST, [0.1, 0.0, 0.0]), (HEAD, [-0.05, 0.0, 0.0]),
         (UPPER_L, [0.9, -0.2, 0.0]), (LOWER_L, [1.75, 0.0, 0.0]), (UPPER_R, [-0.55, 0.55, 0.0]), (LOWER_R, [0.25, 0.0, 0.0]),
     ]);
-    let arabesque = set(&[
-        (THIGH_L, [0.25, 0.05, 0.0]), (SHIN_L, [-0.1, 0.0, 0.0]), (FOOT_L, [-0.9, 0.0, 0.0]), (THIGH_R, [-1.2, 0.15, 0.0]), (FOOT_R, [-0.8, 0.0, 0.0]),
-        (TORSO, [-0.75, 0.0, -0.2]), (CHEST, [0.45, 0.0, -0.4]), (HEAD, [0.4, 0.0, 0.5]),
-        // (a spear hand thrust on ahead, the other fist chambered at the ribs)
-        (UPPER_L, [1.9, -0.2, 0.0]), (LOWER_L, [0.1, 0.0, 0.0]), (UPPER_R, [-0.65, 0.3, 0.0]), (LOWER_R, [1.7, 0.0, 0.0]),
+    // and down into her guard: left foot forward, knees soft, back heel up, both fists up before her
+    let guard = set(&[
+        (THIGH_L, [0.5, -0.15, 0.0]), (SHIN_L, [-0.7, 0.0, 0.0]), (FOOT_L, [0.2, 0.0, -0.2]),
+        (THIGH_R, [-0.3, 0.15, 0.0]), (SHIN_R, [-0.55, 0.0, 0.0]), (FOOT_R, [0.5, 0.0, 0.4]),
+        (PELVIS, [0.0, 0.0, 0.3]), (TORSO, [-0.05, 0.0, 0.1]), (CHEST, [0.0, 0.0, 0.1]), (HEAD, [0.05, 0.0, -0.45]),
+        (UPPER_L, [1.1, -0.2, 0.0]), (LOWER_L, [1.4, 0.0, 0.0]), (UPPER_R, [0.7, 0.25, 0.0]), (LOWER_R, [1.9, 0.0, 0.0]),
     ]);
-    // (frame, pose): held between equal neighbours, eased between different ones; strikes arrive fast
+    // (frame, pose): held between equal neighbours, eased between different ones; strikes arrive fast. The game's
+    // buttons cut it at 2.25 s (Leap), 3.3 s (Fist) and 4.8 s (Death).
     let keys: [(f32, Pose); 20] = [
-        (0.0, rest), (3.0, rest), (6.0, prep), (7.0, prep), (9.0, coil), (10.0, coil), (12.0, split(0.0)), (15.0, split(0.0)), (18.0, split(1.0)), (21.0, split(1.0)),
-        (23.0, palm(1.0)), (24.5, palm(0.0)), (27.0, palm(0.0)),
-        (31.0, lean(0.0)), (39.0, lean(1.0)), (40.0, chamber), (41.0, high), (44.0, high), (46.0, arabesque), (47.3, arabesque),
+        (0.0, rest), (3.0, rest), (6.0, prep), (7.0, prep), (9.0, coil), (10.0, coil), (12.0, tuck), (16.0, tuck), (18.5, fly), (21.0, fly),
+        (23.0, punch(1.0)), (24.5, punch(0.0)), (27.0, punch(0.0)),
+        (30.0, horse), (33.0, crane(0.0)), (39.0, crane(1.0)), (40.0, chamber), (41.0, high), (44.0, high), (46.5, guard),
     ];
     let keys: Vec<(f32, Pose)> = keys.into_iter().chain([(48.0, rest)]).collect();
     let at = |f: f32| {
@@ -2397,11 +2403,12 @@ pub fn monk_kata(k: usize) -> Pose {
 }
 
 /// What the game does to her through the kata at `t` seconds: (turn, rad; height off the ground, slices). The
-/// kick is two full turns at the top of a long floating leap; the high kick hops.
+/// kick is two full turns at the top of a long floating leap, done by frame 18 so the flying kick that follows is
+/// seen side on; the high kick hops.
 pub fn kata_motion(t: f32) -> (f32, f32) {
     let f = (t * KATA_FPS).rem_euclid(KATA_FRAMES as f32);
     let ease = |u: f32| u * u * (3.0 - 2.0 * u);
-    let spin = ease(((f - 10.5) / 11.5).clamp(0.0, 1.0)) * 2.0 * std::f32::consts::TAU;
+    let spin = ease(((f - 10.5) / 7.5).clamp(0.0, 1.0)) * 2.0 * std::f32::consts::TAU;
     let leap = ((f - 10.0) / 12.5).clamp(0.0, 1.0);
     let hop = ((f - 40.0) / 5.0).clamp(0.0, 1.0);
     (spin, 15.0 * (leap * std::f32::consts::PI).sin().max(0.0).powf(0.7) + 4.0 * (hop * std::f32::consts::PI).sin())
