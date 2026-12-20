@@ -176,9 +176,9 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     for (l, r) in [(UPPER_L, UPPER_R), (LOWER_L, LOWER_R), (THIGH_L, THIGH_R), (SHIN_L, SHIN_R), (FOOT_L, FOOT_R)] {
         piv[l] = mirror(piv[r]);
     }
-    // the whole figure is modelled at about 48 px and then scaled to the reference's size (env FOLK_XY, FOLK_Z)
+    // the whole figure is modelled at about 48 px and then scaled to the reference size (env FOLK_XY, FOLK_Y, FOLK_Z); deeper front to back than across (Heph 2026-12-19: "Theyre too thin front-to-back!")
     let ev = |k: &str, v: f32| std::env::var(k).ok().and_then(|x| x.parse().ok()).unwrap_or(v);
-    let kk = [ev("FOLK_XY", 1.38), ev("FOLK_XY", 1.38), ev("FOLK_Z", 1.12)];
+    let kk = [ev("FOLK_XY", 1.38), ev("FOLK_Y", 2.0), ev("FOLK_Z", 1.12)];
     let scale = move |v: V3| [v[0] * kk[0], v[1] * kk[1], v[2] * kk[2]];
     let sc = move |s: &Shape| s.map(&scale, kk);
     for v in piv.iter_mut() {
