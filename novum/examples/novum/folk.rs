@@ -170,8 +170,9 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     piv[UPPER_R] = [sh, 0.0, 30.0];
     piv[LOWER_R] = [sh + 0.6, -0.2, 24.6];
     piv[THIGH_R] = [m(2.5, 2.4), 0.0, 18.6];
-    piv[SHIN_R] = [m(2.7, 2.6), 0.3, 10.4];
-    piv[FOOT_R] = [m(2.8, 2.8), -0.1, 2.3];
+    piv[SHIN_R] = [m(3.3, 3.3), 0.3, 10.4];
+    piv[FOOT_R] = [m(3.0, 3.0), -0.1, 2.3];
+    // (knees set out past the line from hip to ankle: Heph 2026-12-19, "They do all seem a little knock-kneed")
     piv[TOOL] = [sh + 1.0, 0.5, 18.6];
     for (l, r) in [(UPPER_L, UPPER_R), (LOWER_L, LOWER_R), (THIGH_L, THIGH_R), (SHIN_L, SHIN_R), (FOOT_L, FOOT_R)] {
         piv[l] = mirror(piv[r]);
@@ -228,10 +229,10 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         let (hp, kn, an) = (piv0[th], piv0[sn], piv0[ft]);
         // thigh full at the hip, tapering to the knee, its mass at the front
         pieces.push((th, Shape::Tube(hp, kn, m(2.6, 2.5), m(1.65, 1.75))));
-        pieces.push((th, Shape::Ell([sx * (hp[0].abs() + 0.1), 0.5, 15.2], [m(2.3, 2.2), 2.3, 3.3])));
+        pieces.push((th, Shape::Ell([sx * (hp[0].abs() + 0.6), 0.5, 15.2], [m(2.1, 2.0), 2.3, 3.3])));
         // shin with a calf at the back, slim ankle
         pieces.push((sn, Shape::Tube(kn, an, m(1.55, 1.7), m(0.95, 1.05))));
-        pieces.push((sn, Shape::Ell([sx * (kn[0].abs() + 0.05), -0.5, 7.6], [m(1.5, 1.7), 1.6, 2.5])));
+        pieces.push((sn, Shape::Ell([sx * (kn[0].abs() + 0.1), -0.5, 7.6], [m(1.5, 1.7), 1.6, 2.5])));
         // small feet
         pieces.push((ft, Shape::Ell([sx * an[0].abs(), 1.0, 1.0], [m(1.2, 1.35), m(2.2, 2.5), 1.05])));
     }
@@ -384,8 +385,8 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         Kit::Monk => {
             // baggy trousers, gathered at the ankle
             for (th, sn, sx) in [(THIGH_R, SHIN_R, 1.0f32), (THIGH_L, SHIN_L, -1.0)] {
-                shells.push(Part { shape: mv(Shape::Ell([sx * 2.9, 0.2, 14.6], [3.0, 3.0, 4.6]), th), mat: Mat::Trousers });
-                shells.push(Part { shape: mv(Shape::Ell([sx * 2.9, 0.3, 6.6], [2.6, 2.7, 4.0]), sn), mat: Mat::Trousers });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 3.2, 0.2, 14.6], [3.0, 3.0, 4.6]), th), mat: Mat::Trousers });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 3.2, 0.3, 6.6], [2.6, 2.7, 4.0]), sn), mat: Mat::Trousers });
             }
             // the sash's tail at her left hip
             shells.push(Part { shape: mv(Shape::Tube([-3.6, 1.2, 20.8], [-4.0, 1.6, 15.6], 1.0, 0.7), PELVIS), mat: Mat::Apron });
@@ -399,7 +400,7 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         Kit::Bard => {
             // boot cuffs
             for (sn, sx) in [(SHIN_R, 1.0f32), (SHIN_L, -1.0)] {
-                shells.push(Part { shape: mv(Shape::Ell([sx * 2.6, 0.0, 8.6], [2.0, 2.0, 1.0]), sn), mat: Mat::Boots });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 3.1, 0.0, 8.6], [2.0, 2.0, 1.0]), sn), mat: Mat::Boots });
             }
         }
     }
