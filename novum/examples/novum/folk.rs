@@ -78,6 +78,43 @@ pub fn paint(feats: &[Feat], s: &mut Sheet, get: &dyn Fn(i32, i32, i32) -> Optio
     }
 }
 
+/// The folk's shading, as a place on the ramp (four tones: deep shade, shade, lit, highlight). A key light from
+/// upper left and in front (where the camera is), so the side we see is mostly lit and every form turns to shade
+/// on its right and underneath: clean bands, no speckle. Down one tone in creases (the space just out from the surface is partly
+/// filled: armpits, between the legs, under the collar) and under what hangs over (fringe, chin, sleeves). A soft
+/// bounce of light back up the shaded right edge so forms round off instead of going flat dark. Highlights only where
+/// the light hits square on; hair gets a shine band round the crown.
+pub fn tone(m: Mat, n: V3, filled: f32, above: i32, rest: V3) -> f32 {
+    let light = unit([-0.62, 0.42, 0.66]);
+    let key = crate::grow::dot(n, light);
+    let mut t: f32 = if key > 0.85 { 0.8 } else if key > 0.3 { 0.6 } else if key > -0.3 { 0.4 } else { 0.3 };
+    // bounce: a shaded surface facing right and a little down catches light off the ground
+    if key <= 0.3 && n[0] > 0.55 && n[2] < 0.35 {
+        t += 0.12;
+    }
+    if filled > 0.3 {
+        t -= 0.25;
+    }
+    if above >= 3 && m != Mat::Hair {
+        t -= 0.2;
+    }
+    if m == Mat::Hair {
+        // the shine: a band across the upper head, broken by the strands
+        let band = rest[2] > 0.0 && n[2] > 0.45 && n[2] < 0.8 && key > 0.3;
+        if band {
+            t = 0.8;
+        }
+    }
+    // metal: sharper, both ends of the ramp
+    if m == Mat::Iron {
+        t = if key > 0.88 { 0.85 } else if key > 0.35 { 0.6 } else if key > -0.2 { 0.4 } else { 0.2 };
+        if filled > 0.3 {
+            t -= 0.25;
+        }
+    }
+    t.clamp(0.05, 0.95)
+}
+
 fn mirror(v: V3) -> V3 {
     [-v[0], v[1], v[2]]
 }

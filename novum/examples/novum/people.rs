@@ -547,6 +547,36 @@ impl Figure {
                     // the light alone moves a surface through the three upper tones; the darkest is kept for what is painted
                     // darker: shade under things, seams, the dark of a strand or a fold
                     let lit = lit_std(n, LIGHT);
+                    if !self.feats.is_empty() {
+                        // the rebuilt folk (Heph 2026-12-19: "give me some nice shading"): see folk::tone
+                        let e = 1.3 / r;
+                        let n = unit([
+                            part.shade_d(add(p, [e, 0.0, 0.0])) - part.shade_d(sub(p, [e, 0.0, 0.0])),
+                            part.shade_d(add(p, [0.0, e, 0.0])) - part.shade_d(sub(p, [0.0, e, 0.0])),
+                            part.shade_d(add(p, [0.0, 0.0, e])) - part.shade_d(sub(p, [0.0, 0.0, e])),
+                        ]);
+                        // how closed in the open side is: of the voxels within 2.5 out from the surface (along the
+                        // normal), the share that is filled (0 on an open surface, more in a crease)
+                        let (mut filled, mut seen) = (0, 0);
+                        for dz in -3i32..=3 {
+                            for dy in -3i32..=3 {
+                                for dx in -3i32..=3 {
+                                    let o = [dx as f32, dy as f32, dz as f32];
+                                    let l = len(o);
+                                    if l < 1.5 || l > 3.2 || crate::grow::dot(o, n) < 0.6 * l {
+                                        continue;
+                                    }
+                                    seen += 1;
+                                    if get(x + dx, y + dy, z + dz).is_some() {
+                                        filled += 1;
+                                    }
+                                }
+                            }
+                        }
+                        let t = folk::tone(m, n, filled as f32 / seen.max(1) as f32, above, q);
+                        s.set_lit(z, x, y, ramp, n, t);
+                        continue;
+                    }
                     let t = lit + (0.27 * (1.0 - lit)).max(0.0) + fill + tex - under - if seam { 0.1 } else { 0.0 };
                     s.set_lit(z, x, y, ramp, n, t);
                 }
