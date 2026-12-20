@@ -400,7 +400,8 @@ pub fn folk_as(kit: Kit, look: &Look, pose: &Pose) -> Figure {
     // together"): the walk carries the hips sideways and rolls them, and both legs followed. Each thigh's spread is
     // solved so its ankle keeps the sideways place it has with no sway (pelvis not shifted or rolled, and the
     // legs' shared spread taken out; each leg's own spread, such as a crossing step, is kept).
-    let pose = &legs(pose, &piv);
+    let solved;
+    let pose = if pose.exact { pose } else { solved = legs(pose, &piv); &solved };
     let facing = mv(&bone_moves(pose, &piv)[HEAD].m, [0.0, 1.0, 0.0]);
     let toward = facing[1] / (facing[0] * facing[0] + facing[1] * facing[1]).sqrt().max(1e-4);
     let mut pose = *pose;

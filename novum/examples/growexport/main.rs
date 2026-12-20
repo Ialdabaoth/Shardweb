@@ -391,6 +391,30 @@ fn main() {
     // SKELETON=who:a,b,c prints a skeleton (from, to per bone) for those frames and stops. who: monk-kata,
     // red-kata, mage-cast, bless-cast, or a class name for its idle (fighter, thief, white-mage, black-mage,
     // green-mage, smith, monk, sage, red-mage, bard)
+    // MOCAP=dir: the Monk's motion capture front kick (people::front_kick), every frame, side on and three-quarter,
+    // plus the posed skeleton of each frame as text (bones.txt: frame view from.xyz to.xyz)
+    if let Ok(dir) = std::env::var("MOCAP") {
+        use people::folk::Kit;
+        let clip = match std::env::var("MOCAP_FILE") {
+            Ok(f) => people::Clip::parse(&std::fs::read_to_string(f).expect("read clip"), 20.0),
+            Err(_) => people::front_kick(),
+        };
+        let mut bones = String::new();
+        for k in 0..clip.frames.len() {
+            for (view, yaw) in [("side", 1.5708f32), ("three", 0.7)] {
+                let mut pose = clip.pose(k);
+                pose.turn[people::PELVIS][2] += yaw;
+                let fig = people::folk::folk(Kit::Monk, &pose);
+                for (a, b) in &fig.bones {
+                    bones += &format!("{k} {view} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}\n", a[0], a[1], a[2], b[0], b[1], b[2]);
+                }
+                let (rgba, w, h) = grow::preview(&people::grounded(&fig, 64, 64, 84).0, 1, [70, 120, 60]);
+                susuki::render::write_png(Path::new(&format!("{dir}/kick-{view}-{k:02}.png")), &rgba, w as u32, h as u32).expect("write");
+            }
+        }
+        std::fs::write(format!("{dir}/bones.txt"), bones).expect("write bones");
+        return;
+    }
     // ROUTINE=dir: every 4th frame of each attack routine, on the rebuilt folk (new-*) and the old body (old-*)
     if let Ok(dir) = std::env::var("ROUTINE") {
         let step: usize = std::env::var("STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(4);

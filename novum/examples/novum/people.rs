@@ -298,11 +298,13 @@ pub struct Pose {
     /// A robe's hem blown back (1: hard, by a blast leaving the hands) and lifted and flared (1: by gathered power).
     pub blow: f32,
     pub lift: f32,
+    /// Taken as given (motion capture): the rebuilt folk do not re-solve the legs to plant the feet.
+    pub exact: bool,
 }
 
 impl Default for Pose {
     fn default() -> Pose {
-        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true, mood: Mood::Open, blow: 0.0, lift: 0.0 }
+        Pose { turn: [[0.0; 3]; BONES], shift: [0.0; 3], tool_on: LOWER_R, tail: true, mood: Mood::Open, blow: 0.0, lift: 0.0, exact: false }
     }
 }
 
@@ -2899,4 +2901,36 @@ pub fn lock(k: usize) -> Sheet {
     let c = (2.0 * r).ceil() as usize + 2;
     let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], roots: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: SMITH.pal };
     fig.sheet(w, h, c)
+}
+
+/// A motion capture clip retargeted onto the folk skeleton by tools/mocap.py (Heph 2026-12-20: "find you real
+/// animations"; sources and credits in examples/novum/mocap/CREDITS.md): one line a frame, root travel (dx, dy,
+/// dz in slices, played in place: the game moves the body) then pitch, roll, yaw for each bone in order.
+pub struct Clip {
+    pub frames: Vec<(Pose, V3)>,
+    pub fps: f32,
+}
+
+impl Clip {
+    pub fn parse(text: &str, fps: f32) -> Clip {
+        let mut frames = vec![];
+        for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let v: Vec<f32> = line.split_whitespace().map(|x| x.parse().unwrap_or(0.0)).collect();
+            let mut p = Pose { tail: false, exact: true, ..Pose::default() };
+            for b in 0..BONES {
+                p.turn[b] = [v[3 + 3 * b], v[4 + 3 * b], v[5 + 3 * b]];
+            }
+            frames.push((p, [v[0], v[1], v[2]]));
+        }
+        Clip { frames, fps }
+    }
+    /// The pose at frame `k` (wrapping).
+    pub fn pose(&self, k: usize) -> Pose {
+        self.frames[k % self.frames.len()].0
+    }
+}
+
+/// The Monk's front kick from CMU subject 135 (karate), take 4, 2.5 s to 4.2 s.
+pub fn front_kick() -> Clip {
+    Clip::parse(include_str!("mocap/front-kick.txt"), 20.0)
 }
