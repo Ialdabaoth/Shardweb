@@ -414,7 +414,13 @@ fn main() {
                     let mut pose = if yaw < 0.0 { people::stance(name, k) } else { people::gait(k, &bearing) };
                     pose.tail = true;
                     pose.turn[people::PELVIS][2] += yaw.max(0.0);
-                    let (rgba, w, h) = grow::preview(&people::grounded(&folk(kit, &pose), 60, 60, 72).0, 1, [70, 120, 60]);
+                    let fig = folk(kit, &pose);
+                    if std::env::var("FOLK_BONES").is_ok() && k == 0 {
+                        for (a, b) in &fig.bones {
+                            println!("{name} {view} {:.2} {:.2} {:.2} -> {:.2} {:.2} {:.2}", a[0], a[1], a[2], b[0], b[1], b[2]);
+                        }
+                    }
+                    let (rgba, w, h) = grow::preview(&people::grounded(&fig, 60, 60, 72).0, 1, [70, 120, 60]);
                     susuki::render::write_png(Path::new(&format!("{dir}/{name}-{view}-{k:02}.png")), &rgba, w as u32, h as u32).expect("write preview");
                 });
             }

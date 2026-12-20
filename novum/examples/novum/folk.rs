@@ -179,7 +179,11 @@ fn legs(pose: &Pose, piv: &[V3; BONES]) -> Pose {
     let mut out = *pose;
     for (th, sn, ft) in [(THIGH_L, SHIN_L, FOOT_L), (THIGH_R, SHIN_R, FOOT_R)] {
         let posed = ankle(pose, ft);
-        let lateral = crate::grow::dot(ankle(&calm, ft), side) - crate::grow::dot(posed, side);
+        // how much of the thigh's spread the foot follows (1: all of it, a straight leg)
+        let follow: f32 = std::env::var("FOLK_WIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5);
+        let hip_at = crate::grow::dot(bone_moves(&calm, piv)[th].apply(piv[th]), side);
+        let foot_at = hip_at + (crate::grow::dot(ankle(&calm, ft), side) - hip_at - crate::grow::dot(sub(piv[ft], piv[th]), [1.0, 0.0, 0.0])) * follow + crate::grow::dot(sub(piv[ft], piv[th]), [1.0, 0.0, 0.0]);
+        let lateral = foot_at - crate::grow::dot(posed, side);
         let want = add(posed, mul(side, lateral));
         // unknowns: thigh pitch, thigh spread, knee bend; the shin never spreads (the knee is a hinge)
         let get = |p: &Pose| [p.turn[th][0], p.turn[th][1], p.turn[sn][0]];
@@ -234,6 +238,9 @@ fn legs(pose: &Pose, piv: &[V3; BONES]) -> Pose {
         // the foot keeps the angle the pose gave it
         out.turn[ft][0] = pose.turn[ft][0] + (pose.turn[th][0] + pose.turn[sn][0]) - (out.turn[th][0] + out.turn[sn][0]);
         out.turn[ft][1] = pose.turn[ft][1] + (pose.turn[th][1] + pose.turn[sn][1]) - out.turn[th][1];
+        // The poses meant their foot yaw as turn-out, but a + yaw carries the toe toward -x, so on the right foot
+        // it turned the toes IN: pigeon toes under bent knees, the bowlegged look. Turn-out is outward here.
+        out.turn[ft][2] = -pose.turn[ft][2];
     }
     out
 }
