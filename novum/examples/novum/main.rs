@@ -2365,7 +2365,7 @@ impl MonkCast {
     }
     /// How far through the leap she is, 0..1.
     fn leap(t: f32) -> f32 {
-        ((t * people::KATA_FPS - 10.0) / 12.5).clamp(0.0, 1.0)
+        ((t * 10.0 - 10.0) / 12.5).clamp(0.0, 1.0)
     }
     /// Where she is now, and how high off the ground (slices).
     fn pos(&self) -> ([f32; 2], f32) {

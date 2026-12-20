@@ -2285,10 +2285,23 @@ pub fn stance(who: &str, k: usize) -> Pose {
 /// chains, so the moves are chosen to throw them about): frame `k` of KATA_FRAMES at KATA_FPS. On one toe; a coil;
 /// a floating double-spin side kick (the game turns and lifts her: `kata_motion`); a low landing into a palm
 /// strike; a long slow bend over backwards with the arms wheeling; a snap high kick; and back to her toe.
-pub const KATA_FRAMES: usize = 48;
-pub const KATA_FPS: f32 = 10.0;
+pub const KATA_FRAMES: usize = 96;
+pub const KATA_FPS: f32 = 20.0;
+/// Frame `k` of the Monk's kata: from motion capture (mocap/monk-kata.txt, Heph 2026-12-20: "find you real
+/// animations"), or the hand-keyed one below with MONK_KATA=keyed.
 pub fn monk_kata(k: usize) -> Pose {
-    let f = (k % KATA_FRAMES) as f32;
+    static CLIP: std::sync::OnceLock<Clip> = std::sync::OnceLock::new();
+    if keyed_kata() {
+        return monk_kata_keyed(k);
+    }
+    CLIP.get_or_init(|| Clip::parse(include_str!("mocap/monk-kata.txt"), KATA_FPS)).pose(k % KATA_FRAMES)
+}
+fn keyed_kata() -> bool {
+    std::env::var("MONK_KATA").map_or(false, |v| v == "keyed")
+}
+/// The hand-keyed kata (authored at 10 frames a second, played on the 20 fps clock).
+pub fn monk_kata_keyed(k: usize) -> Pose {
+    let f = (k % KATA_FRAMES) as f32 * 0.5;
     let mut rest = stance("monk", 0);
     rest.tail = false;
     let set = |list: &[(usize, [f32; 3])]| {
@@ -2387,7 +2400,7 @@ pub fn monk_kata(k: usize) -> Pose {
     ];
     let keys: Vec<(f32, Pose)> = keys.into_iter().chain([(48.0, rest)]).collect();
     let at = |f: f32| {
-        let f = f.rem_euclid(KATA_FRAMES as f32);
+        let f = f.rem_euclid(48.0);
         let n = keys.iter().rposition(|key| key.0 <= f).unwrap_or(0).min(keys.len() - 2);
         let u = ((f - keys[n].0) / (keys[n + 1].0 - keys[n].0)).clamp(0.0, 1.0);
         blend(&keys[n].1, &keys[n + 1].1, u * u * (3.0 - 2.0 * u))
@@ -2408,9 +2421,11 @@ pub fn monk_kata(k: usize) -> Pose {
 /// kick is two full turns at the top of a long floating leap, done by frame 18 so the flying kick that follows is
 /// seen side on; the high kick hops.
 pub fn kata_motion(t: f32) -> (f32, f32) {
-    let f = (t * KATA_FPS).rem_euclid(KATA_FRAMES as f32);
+    // (in the keyed kata's frames, ten a second)
+    let f = (t * 10.0).rem_euclid(KATA_FRAMES as f32 * 10.0 / KATA_FPS);
     let ease = |u: f32| u * u * (3.0 - 2.0 * u);
-    let spin = ease(((f - 10.5) / 7.5).clamp(0.0, 1.0)) * 2.0 * std::f32::consts::TAU;
+    // the captured jump spins her itself
+    let spin = if keyed_kata() { ease(((f - 10.5) / 7.5).clamp(0.0, 1.0)) * 2.0 * std::f32::consts::TAU } else { 0.0 };
     let leap = ((f - 10.0) / 12.5).clamp(0.0, 1.0);
     let hop = ((f - 40.0) / 5.0).clamp(0.0, 1.0);
     (spin, 15.0 * (leap * std::f32::consts::PI).sin().max(0.0).powf(0.7) + 4.0 * (hop * std::f32::consts::PI).sin())

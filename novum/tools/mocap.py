@@ -21,6 +21,7 @@ Usage:
   python3 -I tools/mocap.py info FILE.bvh
   python3 -I tools/mocap.py sheet FILE.bvh OUT.png [START END STEP]   side-view stick figures, to pick a cut
   python3 -I tools/mocap.py pose FILE.bvh OUT.txt START END FPS [female|male]   game poses, one line a frame
+  python3 -I tools/mocap.py kata SPEC OUT.txt SECONDS FPS [female|male]        stitch retimed takes into one routine
 """
 import math
 import os
@@ -234,6 +235,20 @@ class Retarget:
         g = {}
         for b, (j, _) in FEED.items():
             g[b] = undo @ C @ rots[j] @ C.T @ self.q[b]
+        # LEAN=k keeps the trunk and head k of their tilt from upright (the folk's head is a third of her: a
+        # leaning spine swings it about and shows its crown; Heph 2026-12-20, "a mess of random bending overs").
+        # The arms and legs keep their own directions in the world, so only the trunk straightens.
+        lean = float(os.environ.get("LEAN", "1"))
+        if lean != 1:
+            for b in (PELVIS, TORSO, CHEST, HEAD):
+                up = g[b][:, 2]
+                ax = np.cross(up, [0, 0, 1.0])
+                sn = np.linalg.norm(ax)
+                if sn > 1e-6:
+                    ang = math.atan2(sn, up[2]) * (1 - lean)
+                    ax /= sn
+                    k = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
+                    g[b] = (np.eye(3) + math.sin(ang) * k + (1 - math.cos(ang)) * k @ k) @ g[b]
         if mirror:
             m = np.diag([-1.0, 1.0, 1.0])
             g = {b: m @ g[SWAP.get(b, b)] @ m for b in g}
@@ -283,8 +298,73 @@ def side_sheet(joints, data, dt, out, start, end, step):
     im.save(out)
 
 
+def segment_poses(rt, joints, data, dt, mirror, face, keys, times):
+    """Game turns for one retimed take at the routine's times (seconds) `times`."""
+    srcs = [np.interp(t, [a for a, _ in keys], [b for _, b in keys]) / dt for t in times]
+    if face == "auto":
+        _, p0 = fk(joints, data[int(round(srcs[0]))])
+        _, p1 = fk(joints, data[int(round(srcs[-1]))])
+        move = C @ (p1["Hips"] - p0["Hips"])
+        face0 = math.atan2(-move[0], move[1])
+    else:
+        rots0, _ = fk(joints, data[int(round(srcs[0]))])
+        face0 = heading(C @ rots0["Hips"] @ C.T) + math.radians(float(face))
+    poses = [rt.pose(*fk(joints, data[int(round(f))]), face0, mirror)[0] for f in srcs]
+    return {b: unwrap([p[b] for p in poses]) for b in FEED}
+
+
+def kata(spec, out, seconds, fps, male):
+    """Stitch takes into one routine: SPEC lines are `FILE.bvh mirror(0|1) face(auto|degrees) out:src,...` (seconds;
+    out on the routine's clock, src on the take's). Where two takes overlap the first eases into the second."""
+    import os.path
+    segs = []
+    for line in open(spec):
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        f, mirror, face, tmap = line.split()
+        keys = [tuple(float(x) for x in kv.split(":")) for kv in tmap.split(",")]
+        path = f if os.path.isabs(f) else os.path.join(os.environ.get("MOCAP_DATA", "."), f)
+        joints, data, dt = parse(path)
+        rt = Retarget(joints, male)
+        times = [k / fps for k in range(int(round(seconds * fps))) if keys[0][0] - 1e-6 <= k / fps <= keys[-1][0] + 1e-6]
+        segs.append((times, segment_poses(rt, joints, data, dt, mirror == "1", face, keys, times), f))
+    n = int(round(seconds * fps))
+    rows = []
+    for k in range(n):
+        t = k / fps
+        have = [(sg, sg[0].index(tt)) for sg in segs for tt in sg[0] if abs(tt - t) < 1e-6]
+        if not have:
+            raise SystemExit(f"no take covers {t:.2f} s")
+        (sa, ia) = have[0]
+        row = {b: list(sa[1][b][ia]) for b in FEED}
+        if len(have) > 1:
+            (sb, ib) = have[1]
+            lo, hi = sb[0][0], sa[0][-1]
+            u = (t - lo) / max(hi - lo, 1e-6)
+            u = u * u * (3 - 2 * u)
+            for b in FEED:
+                vb = sb[1][b][ib]
+                row[b] = [a + ((v + round((a - v) / (2 * math.pi)) * 2 * math.pi) - a) * u for a, v in zip(row[b], vb)]
+        rows.append(row)
+    with open(out, "w") as fh:
+        fh.write(f"# nOvum mocap routine from {os.path.basename(spec)}, {seconds:g} s at {fps:g} fps ({'male' if male else 'female'} folk)\n")
+        fh.write("# source: CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu (funded by NSF EIA-0196217); BVH by Bruce Hahne\n")
+        fh.write("# takes: " + ", ".join(os.path.basename(sg[2]) for sg in segs) + "\n")
+        fh.write("# per line: root travel dx dy dz (0: played in place), then pitch roll yaw for bones 0..14 (TOOL left 0)\n")
+        for row in rows:
+            vals = [0.0, 0.0, 0.0]
+            for b in range(15):
+                vals += row[b] if b in row else [0.0, 0.0, 0.0]
+            fh.write(" ".join(f"{v:.4f}" for v in vals) + "\n")
+    print(f"wrote {n} frames to {out}")
+
+
 def main():
     cmd, path = sys.argv[1], sys.argv[2]
+    if cmd == "kata":
+        kata(path, sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), len(sys.argv) > 6 and sys.argv[6] == "male")
+        return
     joints, data, dt = parse(path)
     if cmd == "info":
         print(f"{len(data)} frames at {1 / dt:.0f} fps = {len(data) * dt:.1f} s; joints: {' '.join(j.name for j in joints)}")
