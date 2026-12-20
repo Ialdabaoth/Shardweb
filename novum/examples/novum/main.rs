@@ -3071,7 +3071,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
         scene.objects.push(Object { tall: 1.0, def, paint: 0, pos: centre, turn: 0.0, alt: 0.0, phase: 0.0, motion: Motion::Free, sway: Some(0.0), flash: 0.0, solid: None, scale: 1.0 });
         Ok(scene.objects.len() - 1)
     };
-    let (walk, idle) = (put("person-monk-walk")?, put("person-monk-idle")?);
+    let (mut walk, mut idle) = (put("person-monk-walk")?, put("person-monk-idle")?);
     let _ = &mut put;
     let mut strands = Vec::new();
     for s in 0..4 {
@@ -3115,7 +3115,7 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     let who = susuki::app::var("MEADOW_CAST").unwrap_or_else(|_| if played { "monk".into() } else { String::new() });
     let mut player = None;
     if played {
-        let class = match who.as_str() { "monk" => None, "rm" => Some("red-mage"), "wm" => Some("white-mage"), _ => Some("black-mage") };
+        let class = match who.as_str() { "monk" => None, "rm" => Some("red-mage"), "wm" => Some("white-mage"), "fighter" => Some("fighter"), "fighter-gold" => Some("fighter-gold"), _ => Some("black-mage") };
         let (pw, pi) = match class {
             Some(c) => (put(&format!("person-{c}-walk"))?, put(&format!("person-cast-{c}"))?),
             None => (walk, idle),
@@ -3131,9 +3131,25 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
                 plants.push(n);
             }
         }
-        player = Some(Player { walk: pw, idle: pi, monk: class.is_none(), busy: None, park: 0.0, moving: false, blocks, plants, aimed: Vec::new(), clock: 0.0, aim: 0.0, pivot: [0.0, 0.0] });
+        // the Fighter (Heph 2026-12-19: "Add the warrior to my preview set so I can check silver vs gold") has no moves
+        // yet: he is the meadow's own walker, as the Monk is, without her chains
+        let fighter = who.starts_with("fighter");
+        if fighter {
+            for o in [walk, idle] {
+                scene.objects[o].pos = AWAY;
+            }
+            for strand in &strands {
+                for &o in &strand.objects {
+                    scene.objects[o].pos = AWAY;
+                }
+            }
+            strands.clear();
+            walk = pw;
+            idle = pi;
+        }
+        player = Some(Player { walk: pw, idle: pi, monk: class.is_none() || fighter, busy: None, park: 0.0, moving: false, blocks, plants, aimed: Vec::new(), clock: 0.0, aim: 0.0, pivot: [0.0, 0.0] });
     }
-    if !who.is_empty() {
+    if !who.is_empty() && !who.starts_with("fighter") {
         let mut at = [centre[0] - 64.0, centre[1] + 34.0];
         for k in 0..60u32 {
             let p = [centre[0] - 64.0 + (rnd(k, 31) - 0.5) * 40.0, centre[1] + 34.0 + (rnd(k, 32) - 0.5) * 40.0];

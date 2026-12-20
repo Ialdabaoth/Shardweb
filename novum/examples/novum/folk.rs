@@ -136,6 +136,26 @@ pub fn tone(m: Mat, n: V3, filled: f32, above: i32, rest: V3, metal: bool) -> f3
 /// A metal glint.
 pub const GLINT: [u8; 3] = [255, 255, 246];
 
+/// How far `grounded` would drop this figure (its lowest filled slice in a w x h sheet), found by probing round
+/// the feet only: cheap enough to run in the game (spring-chain roots each frame of a routine).
+pub fn ground(fig: &Figure, w: usize, h: usize) -> f32 {
+    let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.5);
+    for z in 0..40 {
+        for foot in fig.feet {
+            let (fx, fy) = ((foot[0] + cx).floor() as i32, (foot[1] + cy).floor() as i32);
+            for x in fx - 5..=fx + 5 {
+                for y in fy - 6..=fy + 6 {
+                    let p = [x as f32 + 0.5 - cx, y as f32 + 0.5 - cy, z as f32 + 0.5];
+                    if fig.parts.iter().any(|q| q.shape.d(p) <= 0.0) {
+                        return z as f32;
+                    }
+                }
+            }
+        }
+    }
+    0.0
+}
+
 fn mirror(v: V3) -> V3 {
     [-v[0], v[1], v[2]]
 }
@@ -150,7 +170,25 @@ pub enum Kit {
     WhiteMage,
     Bard,
     Fighter,
+    BlackMage,
+    RedMage,
 }
+
+/// Which of the rebuilt folk wears this look (None: not rebuilt yet; the old body is used).
+pub fn kit_of(look: &Look) -> Option<Kit> {
+    match (look.outfit, look.tool, look.hat) {
+        (Outfit::Silk, ..) => Some(Kit::Monk),
+        (Outfit::Miko, ..) => Some(Kit::WhiteMage),
+        (Outfit::Jaunty, ..) => Some(Kit::Bard),
+        (Outfit::Plate, Tool::Sword, _) => Some(Kit::Fighter),
+        (Outfit::Plate, Tool::Tower, _) => Some(Kit::RedMage),
+        (Outfit::Robe, _, Hat::Witch) => Some(Kit::BlackMage),
+        _ => None,
+    }
+}
+
+/// The Fighter in gold plate (Heph 2026-12-19: "Add the warrior to my preview set so I can check silver vs gold").
+pub const FIGHTER_GOLD: Look = Look { pal: Pal { metal: GOLD, boots: GOLD, trim: STEEL, ..FIGHTER.pal }, ..FIGHTER };
 
 /// The heart head: sections (z, cx, cy, rx, ry), wide at the cheekbones, tapering to a small chin.
 fn head_secs(male: bool) -> Vec<[f32; 5]> {
@@ -306,13 +344,21 @@ fn legs(pose: &Pose, piv: &[V3; BONES]) -> Pose {
 
 /// A figure of the rebuilt folk in `pose`.
 pub fn folk(kit: Kit, pose: &Pose) -> Figure {
-    let male = matches!(kit, Kit::Bard | Kit::Fighter);
     let look = match kit {
         Kit::Monk => MONK,
         Kit::WhiteMage => WHITE_MAGE,
         Kit::Bard => BARD,
         Kit::Fighter => FIGHTER,
+        Kit::BlackMage => BLACK_MAGE,
+        Kit::RedMage => RED_MAGE,
     };
+    folk_as(kit, &look, pose)
+}
+
+/// The same in a given look (its palette: a gold Fighter, say).
+pub fn folk_as(kit: Kit, look: &Look, pose: &Pose) -> Figure {
+    let look = *look;
+    let male = matches!(kit, Kit::Bard | Kit::Fighter | Kit::BlackMage);
     let m = |f: f32, v: f32| if male { v } else { f };
     // the skeleton at rest
     let sh = m(5.0, 5.7);
@@ -352,7 +398,15 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     let toward = facing[1] / (facing[0] * facing[0] + facing[1] * facing[1]).sqrt().max(1e-4);
     let mut pose = *pose;
     pose.turn[HEAD][0] += ev("FOLK_TILT", 0.225) * toward.clamp(0.0, 1.0);
-    let moves = bone_moves(&pose, &piv);
+    let mut moves = bone_moves(&pose, &piv);
+    if pose.tool_on == TORSO {
+        // slung: on the folk the old SLUNG turn about the hand swung the tool round in front; carry it across the
+        // back instead, from the right shoulder down to the left hip, whatever it is
+        let r = rot([0.0, -0.75, std::f32::consts::PI]);
+        let back = scale([0.0, -4.4, 26.0]);
+        let local = Rigid { m: r, t: sub(back, mv(&r, piv[TOOL])) };
+        moves[TOOL] = moves[CHEST].then(&local);
+    }
     let mv = |s: Shape, b: usize| Shape::Moved(Box::new(sc(&s)), moves[b].inverse());
     // the rest pivots as modelled (the pieces below are written in these numbers)
     let piv0 = piv.map(|v| [v[0] / kk[0], v[1] / kk[1], v[2] / kk[2]]);
@@ -445,6 +499,27 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
                 _ if foot => vec![(None, Mat::Boots)],
                 _ => vec![(None, Mat::Skin)],
             },
+            // a long black robe with wide sleeves (the robe's skirt is a shell)
+            Kit::BlackMage => match b {
+                CHEST if neck => vec![(Some(below(31.4)), Mat::Shirt), (None, Mat::Skin)],
+                _ if hand => vec![(None, Mat::Skin)],
+                _ if foot => vec![(None, Mat::Boots)],
+                _ => vec![(None, Mat::Shirt)],
+            },
+            // red plate over a cream shirt: cuirass, gold belt, red skirts of the legs, red vambraces and greaves
+            Kit::RedMage => match b {
+                CHEST if neck => vec![(Some(below(31.0)), Mat::Shirt), (None, Mat::Skin)],
+                CHEST => vec![(None, Mat::Iron)],
+                TORSO => vec![(Some(above(22.2)), Mat::Iron), (None, Mat::Bronze)],
+                PELVIS => vec![(Some(above(20.6)), Mat::Bronze), (None, Mat::Trousers)],
+                _ if hand => vec![(None, Mat::Gloves)],
+                LOWER_R | LOWER_L => vec![(Some(below(23.4)), Mat::Boots), (None, Mat::Shirt)],
+                _ if arm => vec![(None, Mat::Shirt)],
+                SHIN_R | SHIN_L => vec![(None, Mat::Boots)],
+                _ if leg => vec![(None, Mat::Trousers)],
+                _ if foot => vec![(None, Mat::Boots)],
+                _ => vec![(None, Mat::Skin)],
+            },
             // steel breastplate over navy, navy sleeves and trousers, steel greaves and gauntlets
             Kit::Fighter => match b {
                 CHEST if neck => vec![(Some(below(31.0)), Mat::Shirt), (None, Mat::Skin)],
@@ -495,7 +570,8 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
                 // a knot high on each side of the crown, a ribbon bow on it, a braid hanging behind
                 hair.push(Shape::Ell([sx * 5.6, -1.2, 45.6], [2.0, 2.0, 2.0]));
                 ribbon.push(Shape::Ell([sx * 6.8, -1.6, 44.4], [1.4, 0.9, 0.9]));
-                for k in 0..7 {
+                // (the game hangs the braids as spring chains when the pose leaves its tails off)
+                for k in 0..if pose.tail { 7 } else { 1 } {
                     let t = k as f32;
                     hair.push(Shape::Ell([sx * (7.4 + t * 0.25), -2.2 - t * 0.15, 42.6 - t * 2.6], [1.3 - t * 0.07, 1.2, 1.5]));
                 }
@@ -506,11 +582,13 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
             for sx in [-1.0f32, 1.0] {
                 hair.push(Shape::Tube([sx * 6.7, 2.0, 40.0], [sx * 6.1, 2.6, 32.8], 1.6, 1.1));
                 // low braids from behind the ears, over the front of the shoulders
-                for k in 0..6 {
+                for k in 0..if pose.tail { 6 } else { 1 } {
                     let t = k as f32;
                     hair.push(Shape::Ell([sx * (5.4 + t * 0.15), 0.6 + t * 0.35, 34.4 - t * 2.3], [1.3 - t * 0.06, 1.2, 1.4]));
                 }
-                ribbon.push(Shape::Ell([sx * 6.3, 2.7, 20.6], [1.1, 0.9, 0.7]));
+                if pose.tail {
+                    ribbon.push(Shape::Ell([sx * 6.3, 2.7, 20.6], [1.1, 0.9, 0.7]));
+                }
             }
         }
         Kit::Bard => {
@@ -518,6 +596,23 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
             // soft fluffy lumps round the crown and over the ears
             for (x, y, z, r) in [(0.0, 1.0, 47.6, 2.4), (-3.6, 0.6, 46.8, 2.2), (3.6, 0.6, 46.8, 2.2), (-6.4, 0.4, 43.4, 2.0), (6.4, 0.4, 43.4, 2.0), (-7.0, 0.8, 39.6, 1.6), (7.0, 0.8, 39.6, 1.6), (0.0, -4.2, 43.0, 2.6), (-1.6, 3.6, 43.6, 1.6), (1.8, 3.6, 43.8, 1.5)] {
                 hair.push(Shape::Ell([x, y, z], [r, r, r * 0.9]));
+            }
+        }
+        Kit::BlackMage => {
+            // long straight purple hair under the hat: down past the shoulders behind (spring chains in the game)
+            hair.push(shell(1.1, 0.6, 35.0));
+            for sx in [-1.0f32, 1.0] {
+                hair.push(Shape::Tube([sx * 6.7, 1.8, 40.0], [sx * 6.2, 2.2, 33.0], 1.6, 1.1));
+            }
+            if pose.tail {
+                hair.push(Shape::Loft(vec![[27.0, 0.0, -3.6, 4.6, 1.4], [33.0, 0.0, -4.4, 5.8, 1.8], [40.0, 0.0, -4.6, 6.6, 2.0]], 2.6));
+            }
+        }
+        Kit::RedMage => {
+            // shoulder-length brown hair under the crested helm
+            hair.push(shell(1.0, 0.6, 33.2));
+            for sx in [-1.0f32, 1.0] {
+                hair.push(Shape::Tube([sx * 6.6, 1.6, 40.0], [sx * 6.2, 1.8, 32.6], 1.5, 1.2));
             }
         }
         Kit::Fighter => {
@@ -556,12 +651,102 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
                 shells.push(Part { shape: mv(Shape::Ell([sx * (sh + 0.2), 0.0, 29.6], [2.5, 2.5, 1.9]), up), mat: Mat::Iron });
             }
         }
+        Kit::BlackMage => {
+            // the robe's skirt: from the waist to the ankles, flaring; blown back and lifted by his casting
+            let (blow, lift) = (pose.blow, pose.lift);
+            let hem = 2.4 + 3.0 * lift;
+            shells.push(Part { shape: mv(Shape::Loft(vec![[hem, 0.0, -1.4 * blow, 6.2 + 1.6 * lift, 4.6 + 1.0 * lift], [8.0, 0.0, -0.8 * blow, 5.4, 3.9], [14.0, 0.0, -0.3 * blow, 4.9, 3.4], [19.0, 0.0, 0.0, 4.6, 3.2], [23.0, 0.0, 0.0, 4.1, 2.8]], 2.2), PELVIS), mat: Mat::Shirt });
+            for (lo, sx) in [(LOWER_R, 1.0f32), (LOWER_L, -1.0)] {
+                shells.push(Part { shape: mv(Shape::Boxy([sx * (sh + 0.9), -0.3, 21.6], [1.9, 2.2, 3.2], 1.4), lo), mat: Mat::Shirt });
+                shells.push(Part { shape: mv(Shape::Tube([sx * (sh + 0.9), 0.4, 20.0], [sx * (sh + 0.9), 0.4, 19.4], 1.6, 1.6), lo), mat: Mat::Bronze });
+            }
+        }
+        Kit::RedMage => {
+            // big square pauldrons and a skirt of plates over the hips
+            for (up, sx) in [(UPPER_R, 1.0f32), (UPPER_L, -1.0)] {
+                shells.push(Part { shape: mv(Shape::Boxy([sx * (sh + 0.3), 0.0, 29.4], [2.4, 2.4, 1.7], 1.0), up), mat: Mat::Iron });
+            }
+            shells.push(Part { shape: mv(Shape::Cut(Box::new(Shape::Loft(vec![[15.6, 0.0, 0.0, 5.6, 4.0], [18.6, 0.0, 0.0, 5.0, 3.6], [21.0, 0.0, 0.0, 4.6, 3.2]], 2.4)), Box::new(Shape::Boxy([0.0, 4.0, 15.0], [1.4, 2.0, 4.0], 0.2))), PELVIS), mat: Mat::Iron });
+        }
         Kit::Bard => {
             // boot cuffs
             for (sn, sx) in [(SHIN_R, 1.0f32), (SHIN_L, -1.0)] {
                 shells.push(Part { shape: mv(Shape::Ell([sx * 2.7, 0.0, 8.6], [2.0, 2.0, 1.0]), sn), mat: Mat::Boots });
             }
         }
+    }
+
+    // ---- hats
+    let mut hat: Vec<Part> = vec![];
+    match look.hat {
+        Hat::Witch => {
+            // a wide brim, a tall cone bending back at the tip, a gold band where they meet
+            let z = 44.2;
+            // (lofts, not tubes: a tube is a capsule, and a fat short one is a ball)
+            hat.push(Part { shape: mv(Shape::Tube([0.6, -1.6, z + 7.6], [2.0, -3.4, z + 10.2], 1.7, 0.4), HEAD), mat: Mat::Trousers });
+            hat.push(Part { shape: mv(Shape::Loft(vec![[z + 0.4, 0.0, -0.4, 5.0, 3.6], [z + 4.0, 0.3, -0.9, 3.4, 2.4], [z + 7.8, 0.6, -1.6, 1.8, 1.3]], 2.0), HEAD), mat: Mat::Trousers });
+            hat.push(Part { shape: mv(Shape::Loft(vec![[z + 0.2, 0.0, -0.4, 5.3, 3.8], [z + 1.1, 0.0, -0.4, 5.2, 3.75]], 2.0), HEAD), mat: Mat::Bronze });
+            hat.push(Part { shape: mv(Shape::Ell([0.0, -0.4, z], [10.0, 6.4, 0.7]), HEAD), mat: Mat::Trousers });
+        }
+        Hat::Crest => {
+            // an open helm over the crown, a gold brow band, a red brush crest from ear to ear
+            hat.push(Part { shape: mv(Shape::Boxy([0.0, -0.6, 49.2], [6.4, 1.0, 1.9], 0.6), HEAD), mat: Mat::Trousers });
+            hat.push(Part { shape: mv(Shape::And(Box::new(Shape::Loft(inflate(&hs, 1.4, 1.0), 2.4)), Box::new(Shape::Boxy([0.0, 0.0, 42.0], [12.0, 12.0, 0.6], 0.0))), HEAD), mat: Mat::Bronze });
+            hat.push(Part { shape: mv(Shape::And(Box::new(Shape::Loft(inflate(&hs, 1.3, 0.9), 2.4)), Box::new(above(42.0))), HEAD), mat: Mat::Iron });
+        }
+        _ => {}
+    }
+
+    // ---- gear: on the tool bone (the right hand; slung on the back when the pose says so) and the left forearm
+    let h = piv0[TOOL];
+    let lh = mirror(h);
+    let at_h = |d: V3| add(h, d);
+    let at_l = |d: V3| add(lh, d);
+    let mut gear: Vec<Part> = vec![];
+    let mut put = |s: Shape, b: usize, mat: Mat| gear.push(Part { shape: mv(s, b), mat });
+    match look.tool {
+        Tool::Sword => {
+            put(Shape::Ell(at_h([0.0, -0.3, 2.2]), [0.8, 0.8, 0.8]), TOOL, Mat::Bronze);
+            put(Shape::Boxy(at_h([0.0, 0.6, -1.8]), [2.3, 0.55, 0.5], 0.2), TOOL, Mat::Bronze);
+            put(Shape::Tube(at_h([0.0, 0.7, -2.0]), at_h([0.0, 2.8, -12.4]), 1.05, 0.4), TOOL, Mat::Iron);
+            // the round shield on the left forearm: boss, rim, face
+            put(Shape::Ell(at_l([-0.9, 3.1, 2.2]), [1.1, 0.7, 1.1]), LOWER_L, Mat::Bronze);
+            put(Shape::Cut(Box::new(Shape::Ell(at_l([-0.9, 2.2, 2.2]), [4.3, 0.85, 4.7])), Box::new(Shape::Ell(at_l([-0.9, 2.2, 2.2]), [3.5, 2.0, 3.9]))), LOWER_L, Mat::Bronze);
+            put(Shape::Ell(at_l([-0.9, 2.2, 2.2]), [4.1, 0.8, 4.5]), LOWER_L, Mat::Iron);
+        }
+        Tool::Tower => {
+            put(Shape::Ell(at_h([0.0, -0.3, 2.2]), [0.8, 0.8, 0.8]), TOOL, Mat::Bronze);
+            put(Shape::Boxy(at_h([0.0, 0.6, -1.6]), [1.7, 0.55, 0.5], 0.2), TOOL, Mat::Bronze);
+            put(Shape::Tube(at_h([0.0, 0.7, -1.8]), at_h([0.0, 2.2, -8.8]), 1.2, 0.55), TOOL, Mat::Bronze);
+            // the tower shield, ankles to chin, carried hanging from the left hand: board, gold rims, boss
+            let c = at_l([-0.4, 3.0, -1.2]);
+            put(Shape::Ell(add(c, [0.0, 1.9, 1.2]), [2.1, 1.2, 2.1]), LOWER_L, Mat::Bronze);
+            for dz in [-10.6f32, 10.6] {
+                put(Shape::Boxy(add(c, [0.0, 0.2, dz]), [6.0, 1.9, 0.9], 0.3), LOWER_L, Mat::Bronze);
+            }
+            for dx in [-5.4f32, 5.4] {
+                put(Shape::Boxy(add(c, [dx, -0.6, 0.0]), [0.8, 2.0, 11.0], 0.3), LOWER_L, Mat::Bronze);
+            }
+            put(Shape::Boxy(c, [5.8, 1.4, 11.2], 0.8), LOWER_L, Mat::Iron);
+        }
+        Tool::Crook => {
+            put(Shape::Ell(at_h([1.2, 5.2, 19.0]), [0.85, 0.85, 1.0]), TOOL, Mat::Gem);
+            let top = at_h([1.2, 2.2, 20.6]);
+            for (a, b) in [([0.0f32, 0.0f32, 0.0f32], [0.0f32, 1.4f32, 2.2f32]), ([0.0, 1.4, 2.2], [0.0, 3.2, 2.0]), ([0.0, 3.2, 2.0], [0.0, 4.1, 0.2])] {
+                put(Shape::Tube(add(top, a), add(top, b), 0.9, 0.8), TOOL, Mat::Wood);
+            }
+            put(Shape::Tube(at_h([1.2, 2.2, -13.2]), top, 0.9, 0.9), TOOL, Mat::Wood);
+            put(Shape::Tube(at_h([1.2, 2.2, 15.4]), at_h([1.2, 2.2, 16.6]), 1.2, 1.2), TOOL, Mat::Bronze);
+        }
+        Tool::Wand => {
+            put(Shape::Ell(at_h([0.0, 3.3, 5.7]), [1.1, 1.1, 1.1]), TOOL, Mat::Gem);
+            put(Shape::Tube(at_h([0.0, 2.6, 4.5]), at_h([0.0, 3.0, 5.1]), 0.8, 0.8), TOOL, Mat::Bronze);
+            put(Shape::Tube(at_h([0.0, -0.3, -0.9]), at_h([0.0, 3.0, 5.1]), 0.55, 0.4), TOOL, Mat::Wood);
+        }
+        Tool::Flute => {
+            put(Shape::Tube(at_h([0.0, 0.2, 1.6]), at_h([0.0, 1.8, -7.4]), 0.55, 0.5), TOOL, Mat::Iron);
+        }
+        _ => {}
     }
 
     // ---- the face marks, at points on the front of the head
@@ -575,9 +760,19 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         Feat { at: at(2.5, eye_z), px: re, reach: 3.0 },
     ];
     let mz = 34.6;
+    if look.glasses {
+        // round rims about each eye and a bridge between them
+        let rim = look.pal.trim[2];
+        let ring: Vec<(i32, i32, [u8; 3])> = [(-2, 0), (-2, 1), (-2, 2), (2, 0), (2, 1), (2, 2), (-1, -1), (0, -1), (1, -1), (-1, 3), (0, 3), (1, 3)].iter().map(|&(u, v)| (u, v, rim)).collect();
+        feats.insert(0, Feat { at: at(-2.5, eye_z), px: ring.clone(), reach: 3.4 });
+        feats.insert(0, Feat { at: at(2.5, eye_z), px: ring, reach: 3.4 });
+        feats.push(Feat { at: at(0.0, eye_z), px: vec![(-1, 0, rim), (0, 0, rim)], reach: 3.0 });
+    }
     feats.push(Feat { at: at(0.0, mz), px: if male { vec![(-1, 0, mouth), (0, 0, mouth)] } else { vec![(0, 0, mouth)] }, reach: 2.5 });
 
     let mut all = vec![];
+    all.extend(gear);
+    all.extend(hat);
     all.extend(ribbon_parts);
     all.push(hair_part);
     all.extend(head_parts);
@@ -597,6 +792,13 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         feet: [moves[FOOT_R].apply(piv[FOOT_R]), moves[FOOT_L].apply(piv[FOOT_L])],
         bones,
         pal: look.pal,
+        roots: match kit {
+            // the braids' roots (left, right) then the sashes' (left, right): see people::monk_roots
+            Kit::Monk => [-1.0f32, 1.0].iter().map(|&sx| moves[HEAD].apply(scale([sx * 7.4, -2.2, 42.6]))).chain([-1.0f32, 1.0].iter().map(|&sx| moves[PELVIS].apply(scale([sx * 3.6, -1.8, 17.2])))).collect(),
+            Kit::WhiteMage => [-1.0f32, 1.0].iter().map(|&sx| moves[HEAD].apply(scale([sx * 5.4, 0.6, 34.4]))).collect(),
+            Kit::BlackMage => [-3.4f32, 0.0, 3.4].iter().map(|&dx| moves[HEAD].apply(scale([dx, -4.6, 40.0]))).collect(),
+            _ => vec![],
+        },
     }
 }
 

@@ -402,6 +402,8 @@ pub struct Figure {
     pub pal: Pal,
     /// Face marks painted in screen px about points on the head (the rebuilt folk): see folk::paint.
     pub feats: Vec<folk::Feat>,
+    /// Where the game hangs its spring chains from (the rebuilt folk only; see monk_roots and the like).
+    pub roots: Vec<V3>,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -893,7 +895,7 @@ pub fn eagle(k: usize) -> Figure {
         p.push(tube(add(c, [sx * 4.4, -0.2, 0.3 + flap]), add(c, [sx * 7.6, -1.0, 0.3 + flap * 1.9]), 1.3, 0.6, Mat::Hair));
     }
     p.push(ell(c, [1.7, 3.0, 1.5], Mat::Hair));
-    Figure { parts: p, face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
+    Figure { parts: p, face: vec![], face2: vec![], feats: vec![], roots: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
 }
 
 /// A person: `look` on the shared body and rig, in `pose`, at `build`.
@@ -1035,6 +1037,13 @@ fn design_face(style: u8, male: bool, iris: [[u8; 3]; 3], hair: Ramp, skin: Ramp
 }
 
 pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
+    // the rebuilt folk stand in for the old body at the adult build (Heph 2026-12-19: "toss it back into the build");
+    // OLD_FOLK=1 brings the old body back
+    if DESIGN.with(|d| d.get().0) == 0 && build.z == MID.z && build.xy == MID.xy && std::env::var("OLD_FOLK").is_err() {
+        if let Some(kit) = folk::kit_of(look) {
+            return folk::folk_as(kit, look, pose);
+        }
+    }
     use Outfit as O;
     let outfit = look.outfit;
     let head = [0.0, 0.3, 26.4];
@@ -1702,7 +1711,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         (j(UPPER_R), j(LOWER_R)), (j(LOWER_R), hand_r), (j(UPPER_L), j(LOWER_L)), (j(LOWER_L), hand_l),
         (j(THIGH_R), j(SHIN_R)), (j(SHIN_R), j(FOOT_R)), (j(FOOT_R), toe_r), (j(THIGH_L), j(SHIN_L)), (j(SHIN_L), j(FOOT_L)), (j(FOOT_L), toe_l),
     ];
-    Figure { parts, face, face2, bones: skeleton, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal, feats: vec![] }
+    Figure { parts, face, face2, bones: skeleton, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal, feats: vec![], roots: vec![] }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -2400,9 +2409,13 @@ pub fn kata_motion(t: f32) -> (f32, f32) {
 
 /// The kata's sheet size, and where her two braids and two sashes hang from in `pose` (figure space, front +y,
 /// z in slices above the ground once the frame is grounded).
-pub const KATA_SHEET: (usize, usize, usize) = (60, 60, 64);
+pub const KATA_SHEET: (usize, usize, usize) = (64, 64, 76);
 pub fn monk_roots(pose: &Pose) -> [V3; 4] {
     let fig = person(&MONK, pose, &MID);
+    if fig.roots.len() == 4 {
+        let drop = folk::ground(&fig, KATA_SHEET.0, KATA_SHEET.1);
+        return [0, 1, 2, 3].map(|i| sub(fig.roots[i], [0.0, 0.0, drop]));
+    }
     let drop = grounded(&fig, KATA_SHEET.0, KATA_SHEET.1, KATA_SHEET.2).1;
     let head = [0.0, 0.3, 26.4];
     let mut out = [[0.0; 3]; 4];
@@ -2421,7 +2434,7 @@ pub fn monk_roots(pose: &Pose) -> [V3; 4] {
 /// Her right and left hands and feet in `pose` (as `monk_roots`), for what her magic hangs on them.
 pub fn monk_points(pose: &Pose) -> [V3; 4] {
     let fig = person(&MONK, pose, &MID);
-    let drop = grounded(&fig, KATA_SHEET.0, KATA_SHEET.1, KATA_SHEET.2).1;
+    let drop = if fig.feats.is_empty() { grounded(&fig, KATA_SHEET.0, KATA_SHEET.1, KATA_SHEET.2).1 } else { folk::ground(&fig, KATA_SHEET.0, KATA_SHEET.1) };
     let mut out = [fig.hands[0], fig.hands[1], fig.feet[0], fig.feet[1]];
     for r in &mut out {
         r[2] -= drop;
@@ -2437,7 +2450,7 @@ pub const LINK_GAP: f32 = 2.6;
 pub fn link(braid: bool, k: usize) -> Sheet {
     let (r, mat) = if braid { (BRAID[k], if k == BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair }) } else { (SASH[k], Mat::Shirt) };
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: MONK.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], feats: vec![], roots: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: MONK.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2505,6 +2518,10 @@ pub fn bless_kata(k: usize) -> Pose {
 /// Where her two braids hang from in `pose`, then the top of her head.
 pub fn bless_roots(pose: &Pose) -> [V3; 3] {
     let fig = person(&WHITE_MAGE, pose, &MID);
+    if fig.roots.len() == 2 {
+        let drop = folk::ground(&fig, CAST_SHEET.0, CAST_SHEET.1);
+        return [sub(fig.roots[0], [0.0, 0.0, drop]), sub(fig.roots[1], [0.0, 0.0, drop]), sub(add(fig.head, [0.0, 0.0, 9.0]), [0.0, 0.0, drop])];
+    }
     let drop = grounded(&fig, CAST_SHEET.0, CAST_SHEET.1, CAST_SHEET.2).1;
     let head = [0.0, 0.3, 26.4];
     let mut out = [[0.0; 3]; 3];
@@ -2522,7 +2539,7 @@ pub fn bless_link(k: usize) -> Sheet {
     let r = BLESS_BRAID[k];
     let w = (2.0 * r).ceil() as usize + 2;
     let mat = if k == BLESS_BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair };
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: WHITE_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], feats: vec![], roots: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: WHITE_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2537,7 +2554,7 @@ pub const CAST_FRAMES: usize = 56;
 pub const CAST_FPS: f32 = 10.0;
 /// When (s) the ground circle wakes, the standing circles open, the blast starts and ends.
 pub const CAST_TIMES: [f32; 4] = [0.9, 2.9, 3.5, 4.8];
-pub const CAST_SHEET: (usize, usize, usize) = (60, 60, 66);
+pub const CAST_SHEET: (usize, usize, usize) = (64, 64, 84);
 pub fn cast_kata(k: usize, fire: bool) -> Pose {
     let f = (k % CAST_FRAMES) as f32;
     let horse = |wide: f32, bend: f32| {
@@ -2632,6 +2649,11 @@ pub fn cast_kata(k: usize, fire: bool) -> Pose {
 /// Where his three long locks hang from in `pose` (as `monk_roots`), then his right and left hands.
 pub fn mage_roots(pose: &Pose) -> [V3; 5] {
     let fig = person(&BLACK_MAGE, pose, &MID);
+    if fig.roots.len() == 3 {
+        let drop = folk::ground(&fig, CAST_SHEET.0, CAST_SHEET.1);
+        let r = [fig.roots[0], fig.roots[1], fig.roots[2], fig.hands[0], fig.hands[1]];
+        return r.map(|v| sub(v, [0.0, 0.0, drop]));
+    }
     let drop = grounded(&fig, CAST_SHEET.0, CAST_SHEET.1, CAST_SHEET.2).1;
     let head = [0.0, 0.3, 26.4];
     let mut out = [[0.0; 3]; 5];
@@ -2649,7 +2671,7 @@ pub fn mage_roots(pose: &Pose) -> [V3; 5] {
 /// middle, slices up from the ground), for what her spells hang on them.
 pub fn red_roots(pose: &Pose) -> [V3; 3] {
     let fig = person(&RED_MAGE, pose, &MID);
-    let drop = grounded(&fig, 60, 60, 66).1;
+    let drop = if fig.feats.is_empty() { grounded(&fig, CAST_SHEET.0, CAST_SHEET.1, CAST_SHEET.2).1 } else { folk::ground(&fig, CAST_SHEET.0, CAST_SHEET.1) };
     let mut out = [fig.hands[0], fig.marks[0], fig.marks[1]];
     for r in &mut out {
         r[2] -= drop;
@@ -2660,7 +2682,7 @@ pub const MAGE_LOCK: [f32; 7] = [2.6, 2.5, 2.4, 2.2, 2.0, 1.7, 1.3];
 pub fn mage_lock(k: usize) -> Sheet {
     let r = MAGE_LOCK[k];
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: BLACK_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], roots: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: BLACK_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2868,6 +2890,6 @@ pub fn lock(k: usize) -> Sheet {
     let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
     let h = (2.0 * r).ceil() as usize + 2;
     let c = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: SMITH.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], roots: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: SMITH.pal };
     fig.sheet(w, h, c)
 }

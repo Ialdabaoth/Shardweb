@@ -4,7 +4,9 @@ import sys
 from PIL import Image
 d, out, k, n = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 fps = int(sys.argv[5]) if len(sys.argv) > 5 else 8
-names = {"monk": 24, "white-mage": 24, "bard": 20, "fighter": 16}
+import os
+names = {"monk": 24, "white-mage": 24, "bard": 20, "fighter": 16, "black-mage": 20, "red-mage": 20, "fighter-gold": 16}
+names = {k: v for k, v in names.items() if os.path.exists(f"{d}/{k}-idle-00.png")}
 views = ["idle", "front", "three", "side", "back"]
 full = Image.open(f"{d}/monk-idle-00.png").size
 keep = 86  # rows kept from the bottom of each cell
