@@ -84,7 +84,7 @@ pub fn paint(feats: &[Feat], s: &mut Sheet, get: &dyn Fn(i32, i32, i32) -> Optio
 /// filled: armpits, between the legs, under the collar) and under what hangs over (fringe, chin, sleeves). A soft
 /// bounce of light back up the shaded right edge so forms round off instead of going flat dark. Highlights only where
 /// the light hits square on; hair gets a shine band round the crown.
-pub fn tone(m: Mat, n: V3, filled: f32, above: i32, rest: V3) -> f32 {
+pub fn tone(m: Mat, n: V3, filled: f32, above: i32, rest: V3, metal: bool) -> f32 {
     let light = unit([-0.62, 0.42, 0.66]);
     let key = crate::grow::dot(n, light);
     let mut t: f32 = if key > 0.85 { 0.8 } else if key > 0.3 { 0.6 } else if key > -0.3 { 0.4 } else { 0.3 };
@@ -105,15 +105,36 @@ pub fn tone(m: Mat, n: V3, filled: f32, above: i32, rest: V3) -> f32 {
             t = 0.8;
         }
     }
-    // metal: sharper, both ends of the ramp
-    if m == Mat::Iron {
-        t = if key > 0.88 { 0.85 } else if key > 0.35 { 0.6 } else if key > -0.2 { 0.4 } else { 0.2 };
+    // metal (Heph 2026-12-19: "Can the warrior's armor be a bit shinier?"): it shows what it reflects, not its
+    // own light and shade. Up-facing parts mirror the bright sky, a dark band at the horizon (the classic chrome
+    // line), the ground's softer bounce below; the key light adds a hot highlight where it reflects toward the
+    // camera, and a white glint (1.0: past the ramp) at its very centre.
+    if metal {
+        let view = unit([0.0, 0.8, 0.6]);
+        let half = unit(add(light, view));
+        let spec = crate::grow::dot(n, half).max(0.0);
+        // the reflected view ray's height says sky or ground
+        let d = 2.0 * crate::grow::dot(n, view);
+        let refl = sub(mul(n, d), view);
+        t = if refl[2] > 0.45 { 0.7 } else if refl[2] > 0.05 { 0.5 } else if refl[2] > -0.3 { 0.15 } else { 0.4 };
+        if key > 0.4 {
+            t += 0.12;
+        }
+        if spec > 0.9 {
+            t = 0.85;
+        }
         if filled > 0.3 {
             t -= 0.25;
+        }
+        if spec > 0.975 && filled <= 0.3 {
+            return 1.0;
         }
     }
     t.clamp(0.05, 0.95)
 }
+
+/// A metal glint.
+pub const GLINT: [u8; 3] = [255, 255, 246];
 
 fn mirror(v: V3) -> V3 {
     [-v[0], v[1], v[2]]

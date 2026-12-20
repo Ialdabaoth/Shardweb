@@ -573,8 +573,14 @@ impl Figure {
                                 }
                             }
                         }
-                        let t = folk::tone(m, n, filled as f32 / seen.max(1) as f32, above, q);
-                        s.set_lit(z, x, y, ramp, n, t);
+                        // metal: plate and anything wearing a steel or gold ramp (greaves, gauntlets, buckles)
+                        let metal = m == Mat::Iron || *ramp == STEEL || *ramp == GOLD;
+                        let t = folk::tone(m, n, filled as f32 / seen.max(1) as f32, above, q, metal);
+                        s.set_lit(z, x, y, ramp, n, t.min(0.95));
+                        if t >= 1.0 {
+                            // a glint: the light's own colour, past the ramp
+                            s.set(z, x, y, folk::GLINT);
+                        }
                         continue;
                     }
                     let t = lit + (0.27 * (1.0 - lit)).max(0.0) + fill + tex - under - if seam { 0.1 } else { 0.0 };
