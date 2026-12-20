@@ -396,7 +396,8 @@ fn main() {
     if let Ok(dir) = std::env::var("MOCAP") {
         use people::folk::Kit;
         let clip = match std::env::var("MOCAP_FILE") {
-            Ok(f) => people::Clip::parse(&std::fs::read_to_string(f).expect("read clip"), 20.0),
+            // several files, comma separated, play one after another
+            Ok(f) => people::Clip::parse(&f.split(',').map(|f| std::fs::read_to_string(f).expect("read clip")).collect::<String>(), 20.0),
             Err(_) => people::front_kick(),
         };
         let mut bones = String::new();

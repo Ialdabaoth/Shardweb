@@ -23,6 +23,7 @@ Usage:
   python3 -I tools/mocap.py pose FILE.bvh OUT.txt START END FPS [female|male]   game poses, one line a frame
 """
 import math
+import os
 import sys
 
 import numpy as np
@@ -155,6 +156,9 @@ def rest_dirs(piv):
 # BVH axes -> game axes: x right = -bvh x (bvh +x is the actor's left), y front = bvh z, z up = bvh y
 C = np.array([[-1.0, 0, 0], [0, 0, 1.0], [0, 1.0, 0]])
 
+SWAP = {UPPER_R: UPPER_L, UPPER_L: UPPER_R, LOWER_R: LOWER_L, LOWER_L: LOWER_R, THIGH_R: THIGH_L, THIGH_L: THIGH_R,
+        SHIN_R: SHIN_L, SHIN_L: SHIN_R, FOOT_R: FOOT_L, FOOT_L: FOOT_R}
+
 # game bone <- (mocap joint whose rotation drives it, mocap child whose offset is its rest direction)
 FEED = {
     PELVIS: ("Hips", None), TORSO: ("Spine", None), CHEST: ("Spine1", None), HEAD: ("Head", None),
@@ -223,17 +227,23 @@ class Retarget:
         leg = sum(abs(self.joints[n].offset[1]) for n in ("LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase"))
         self.scale = piv[PELVIS][2] / leg
 
-    def pose(self, rots, pos, face0):
-        """Game turns for one mocap frame, its heading turned so `face0` (radians) is straight ahead."""
+    def pose(self, rots, pos, face0, mirror=False):
+        """Game turns for one mocap frame, its heading turned so `face0` (radians) is straight ahead. `mirror`:
+        left for right (a right kick becomes a left one)."""
         undo = rz(-face0)
         g = {}
         for b, (j, _) in FEED.items():
             g[b] = undo @ C @ rots[j] @ C.T @ self.q[b]
+        if mirror:
+            m = np.diag([-1.0, 1.0, 1.0])
+            g = {b: m @ g[SWAP.get(b, b)] @ m for b in g}
         turns = {}
         for b in FEED:
             local = g[b] if b == PELVIS else g[PARENT[b]].T @ g[b]
             turns[b] = euler_limb(local) if b in LIMBS else euler_body(local)
         hips = undo @ C @ pos["Hips"]
+        if mirror:
+            hips[0] = -hips[0]
         return turns, hips
 
 
@@ -287,32 +297,51 @@ def main():
         out, start, end, fps = sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6])
         male = len(sys.argv) > 7 and sys.argv[7] == "male"
         rt = Retarget(joints, male)
-        step = 1 / dt / fps
-        rots0, _ = fk(joints, data[start])
-        face0 = heading(C @ rots0["Hips"] @ C.T)
+        # TIME=out:src,out:src,... (seconds) retimes the take, piecewise linear: real motion runs at an even
+        # pace, but a game strike wants a held wind-up, a strike over two frames, a held impact and a quick
+        # recovery (Slynyrd's top-down attack timing, see the character-motion notes). START and END are then
+        # unused. MIRROR=1 swaps left and right. BACK=n adds n frames easing back to the first pose, so the clip loops.
+        tmap = os.environ.get("TIME")
+        if tmap:
+            keys = [tuple(float(x) for x in kv.split(":")) for kv in tmap.split(",")]
+            n = int(round(keys[-1][0] * fps)) + 1
+            src = [np.interp(k / fps, [a for a, _ in keys], [b for _, b in keys]) / dt for k in range(n)]
+        else:
+            src = list(np.arange(start, end, 1 / dt / fps))
+        # straight ahead = the way the hips travel through the take (a fighting stance stands bladed, so the
+        # hips' own heading is off by the blade; mirrored, that error doubles); the hips' heading if they stay put
+        rots0, p0 = fk(joints, data[int(round(src[0]))])
+        _, p1 = fk(joints, data[int(round(src[-1]))])
+        move = C @ (p1["Hips"] - p0["Hips"])
+        face0 = math.atan2(-move[0], move[1]) if math.hypot(move[0], move[1]) > 3 else heading(C @ rots0["Hips"] @ C.T)
         poses, hips = [], []
-        f = float(start)
-        while f < end:
-            # average the mocap frames that fall in this game frame's span would blur strikes; take the nearest
+        for f in src:
             rots, pos = fk(joints, data[int(round(f))])
-            t, h = rt.pose(rots, pos, face0)
+            t, h = rt.pose(rots, pos, face0, os.environ.get("MIRROR") == "1")
             poses.append(t)
             hips.append(h)
-            f += step
         h0 = hips[0]
         bones = sorted(FEED)
         seqs = {b: unwrap([p[b] for p in poses]) for b in bones}
+        back = int(os.environ.get("BACK", "0"))
+        for i in range(1, back + 1):
+            u = i / (back + 1)
+            u = u * u * (3 - 2 * u)
+            for b in bones:
+                seqs[b].append([e + (a - e) * u for a, e in zip(seqs[b][0], seqs[b][len(poses) - 1])])
+            hips.append(hips[-1] + (hips[0] - hips[-1]) * u)
+        n_out = len(poses) + back
         with open(out, "w") as fh:
-            fh.write(f"# nOvum mocap clip: {path.split('/')[-1]} frames {start}-{end} at {fps:g} fps ({'male' if male else 'female'} folk)\n")
+            fh.write(f"# nOvum mocap clip: {path.split('/')[-1]} {"retimed " + tmap if tmap else f"frames {start}-{end}"} at {fps:g} fps{f" + {back} back" if back else ""} ({'male' if male else 'female'} folk)\n")
             fh.write("# source: CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu (funded by NSF EIA-0196217); BVH by Bruce Hahne\n")
             fh.write("# per line: root travel dx dy dz (game slices), then pitch roll yaw for bones 0..14 (TOOL left 0)\n")
-            for k in range(len(poses)):
+            for k in range(n_out):
                 d = (hips[k] - h0) * rt.scale
                 vals = [d[0], d[1], d[2]]
                 for b in range(15):
                     vals += seqs[b][k] if b in seqs else [0.0, 0.0, 0.0]
                 fh.write(" ".join(f"{v:.4f}" for v in vals) + "\n")
-        print(f"wrote {len(poses)} frames to {out}")
+        print(f"wrote {n_out} frames to {out}")
         return
     raise SystemExit(__doc__)
 

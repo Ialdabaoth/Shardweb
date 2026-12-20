@@ -4,7 +4,8 @@ Clips in this folder are retargeted onto the nOvum folk skeleton by `tools/mocap
 
 | Clip | Source | Take | Cut |
 | --- | --- | --- | --- |
-| front-kick.txt | CMU Graphics Lab Motion Capture Database, subject 135 (martial arts / karate) | 135_04 "Front Kick" | 2.5 s to 4.2 s, 20 fps |
+| front-kick.txt | CMU Graphics Lab Motion Capture Database, subject 135 (martial arts / karate) | 135_04 "Front Kick" | 2.6 s to 3.7 s retimed to 1.35 s (held chamber, 2-frame strike, 200 ms held impact), 20 fps |
+| front-kick-left.txt | the same, mirrored | 135_04 | as above |
 
 **CMU Graphics Lab Motion Capture Database**, http://mocap.cs.cmu.edu. "This data is free for use in research and
 commercial projects worldwide." Acknowledgement requested: "The data used in this project was obtained from
