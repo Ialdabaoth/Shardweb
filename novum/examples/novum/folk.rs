@@ -186,8 +186,12 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     }
     // the head leans back toward the camera (it looks down at about 40 degrees): the face gains rows and the
     // crown of the hair, which otherwise fills the head, loses them (env FOLK_TILT)
+    // Heph 2026-12-19: "a clamped delta hack to the neck bend based on the dot product of head facing to camera
+    // direction": full lean when the face points at the camera, none from the side or behind
+    let facing = mv(&bone_moves(pose, &piv)[HEAD].m, [0.0, 1.0, 0.0]);
+    let toward = facing[1] / (facing[0] * facing[0] + facing[1] * facing[1]).sqrt().max(1e-4);
     let mut pose = *pose;
-    pose.turn[HEAD][0] += ev("FOLK_TILT", 0.45);
+    pose.turn[HEAD][0] += ev("FOLK_TILT", 0.45) * toward.clamp(0.0, 1.0);
     let moves = bone_moves(&pose, &piv);
     let mv = |s: Shape, b: usize| Shape::Moved(Box::new(sc(&s)), moves[b].inverse());
     // the rest pivots as modelled (the pieces below are written in these numbers)

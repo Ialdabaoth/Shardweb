@@ -207,15 +207,25 @@ impl Shape {
             Shape::Loft(secs, n) => folk::loft_d(secs, *n, p),
             Shape::Or(v) => v.iter().fold(f32::MAX, |m, a| m.min(a.d(p))),
             Shape::Group(all, k, i, region) => {
-                let (mut u, mut best, mut arg) = (f32::MAX, f32::MAX, 0);
-                for (j, a) in all.iter().enumerate() {
-                    let d = a.d(p);
-                    u = if j == 0 { d } else { smin(u, d, *k) };
-                    if d < best {
-                        best = d;
-                        arg = j;
+                // every piece of a body asks the same point in turn: remember the last answer
+                thread_local!(static LAST: std::cell::Cell<(usize, V3, f32, usize)> = const { std::cell::Cell::new((0, [f32::NAN; 3], 0.0, 0)) });
+                let key = std::sync::Arc::as_ptr(all) as usize;
+                let (lk, lp, lu, la) = LAST.with(|c| c.get());
+                let (u, arg) = if lk == key && lp == p {
+                    (lu, la)
+                } else {
+                    let (mut u, mut best, mut arg) = (f32::MAX, f32::MAX, 0);
+                    for (j, a) in all.iter().enumerate() {
+                        let d = a.d(p);
+                        u = if j == 0 { d } else { smin(u, d, *k) };
+                        if d < best {
+                            best = d;
+                            arg = j;
+                        }
                     }
-                }
+                    LAST.with(|c| c.set((key, p, u, arg)));
+                    (u, arg)
+                };
                 let mine = arg == *i && region.as_ref().map_or(true, |r| r.d(match &all[*i] { Shape::Moved(_, b) => b.apply(p), _ => p }) <= 0.0);
                 if mine { u } else { u.max(0.05) }
             }
