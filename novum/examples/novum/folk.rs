@@ -150,6 +150,94 @@ fn eyes(iris: [[u8; 3]; 3], skin: Ramp, hair: Ramp, male: bool) -> (Vec<(i32, i3
     (left, right)
 }
 
+/// The legs solved fresh (Heph 2026-12-19: legs swayed "side to side wrong but together", then a fix made the
+/// standing stances "extremely bowlegged": "actually recompute fresh"). The pose says where each ankle goes; the
+/// leg is then rebuilt to reach it with the knee hinging straight forward, so hip, knee and ankle stay in one line
+/// seen from the front (never bowed out or knocked in), and the foot keeps the angle to the ground the pose gave it.
+/// Where the ankle goes: as posed in height and forward, but sideways where the thigh's own spread carries a straight
+/// leg, with the hips' sway taken out (pelvis not shifted or rolled, the legs' shared spread removed), so feet stay
+/// planted as the hips sway.
+fn legs(pose: &Pose, piv: &[V3; BONES]) -> Pose {
+    let yaw = pose.turn[PELVIS][2];
+    let side = [yaw.cos(), yaw.sin(), 0.0];
+    let ankle = |p: &Pose, foot: usize| bone_moves(p, piv)[foot].apply(piv[foot]);
+    let mut calm = *pose;
+    calm.shift[0] = 0.0;
+    calm.shift[1] = 0.0;
+    calm.turn[PELVIS][1] = 0.0;
+    let mean = (pose.turn[THIGH_L][1] + pose.turn[THIGH_R][1]) * 0.5;
+    calm.turn[THIGH_L][1] -= mean;
+    calm.turn[THIGH_R][1] -= mean;
+    // the width comes from the thigh's spread carried straight down (the old poses pulled each shin back in under
+    // the body, which with a bent knee reads bowlegged): the foot lands on the line of the thigh, never inside it
+    for sn in [SHIN_L, SHIN_R] {
+        calm.turn[sn] = [0.0; 3];
+    }
+    for th in [THIGH_L, THIGH_R] {
+        calm.turn[th][0] = 0.0;
+    }
+    let mut out = *pose;
+    for (th, sn, ft) in [(THIGH_L, SHIN_L, FOOT_L), (THIGH_R, SHIN_R, FOOT_R)] {
+        let posed = ankle(pose, ft);
+        let lateral = crate::grow::dot(ankle(&calm, ft), side) - crate::grow::dot(posed, side);
+        let want = add(posed, mul(side, lateral));
+        // unknowns: thigh pitch, thigh spread, knee bend; the shin never spreads (the knee is a hinge)
+        let get = |p: &Pose| [p.turn[th][0], p.turn[th][1], p.turn[sn][0]];
+        let set = |p: &mut Pose, q: [f32; 3]| {
+            p.turn[th][0] = q[0];
+            p.turn[th][1] = q[1];
+            p.turn[sn][0] = q[2].min(0.0);
+        };
+        out.turn[sn][1] = 0.0;
+        let mut q = get(&out);
+        for _ in 0..10 {
+            set(&mut out, q);
+            let r = sub(ankle(&out, ft), want);
+            if len(r) < 0.02 {
+                break;
+            }
+            let mut jac = [[0.0f32; 3]; 3];
+            for j in 0..3 {
+                let mut qq = q;
+                qq[j] += 0.01;
+                let mut pp = out;
+                set(&mut pp, qq);
+                let d = sub(ankle(&pp, ft), ankle(&out, ft));
+                for i in 0..3 {
+                    jac[i][j] = d[i] / 0.01;
+                }
+            }
+            // damped least squares: (J^T J + l I) dq = -J^T r
+            let mut a = [[0.0f32; 3]; 3];
+            let mut g = [0.0f32; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    a[i][j] = (0..3).map(|k| jac[k][i] * jac[k][j]).sum::<f32>() + if i == j { 0.5 } else { 0.0 };
+                }
+                g[i] = -(0..3).map(|k| jac[k][i] * r[k]).sum::<f32>();
+            }
+            let det = |m: [[f32; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+            let da = det(a);
+            if da.abs() < 1e-6 {
+                break;
+            }
+            for j in 0..3 {
+                let mut m = a;
+                for i in 0..3 {
+                    m[i][j] = g[i];
+                }
+                q[j] += (det(m) / da).clamp(-0.4, 0.4);
+            }
+            q[2] = q[2].min(0.0);
+        }
+        set(&mut out, q);
+        // the foot keeps the angle the pose gave it
+        out.turn[ft][0] = pose.turn[ft][0] + (pose.turn[th][0] + pose.turn[sn][0]) - (out.turn[th][0] + out.turn[sn][0]);
+        out.turn[ft][1] = pose.turn[ft][1] + (pose.turn[th][1] + pose.turn[sn][1]) - out.turn[th][1];
+    }
+    out
+}
+
 /// A figure of the rebuilt folk in `pose`.
 pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     let male = matches!(kit, Kit::Bard | Kit::Fighter);
@@ -170,9 +258,9 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     piv[UPPER_R] = [sh, 0.0, 30.0];
     piv[LOWER_R] = [sh + 0.6, -0.2, 24.6];
     piv[THIGH_R] = [m(2.5, 2.4), 0.0, 18.6];
-    piv[SHIN_R] = [m(3.3, 3.3), 0.3, 10.4];
-    piv[FOOT_R] = [m(3.0, 3.0), -0.1, 2.3];
-    // (knees set out past the line from hip to ankle: Heph 2026-12-19, "They do all seem a little knock-kneed")
+    piv[SHIN_R] = [m(2.6, 2.5), 0.3, 10.4];
+    piv[FOOT_R] = [m(2.65, 2.55), -0.1, 2.3];
+    // (hip, knee and ankle in one straight line: Heph 2026-12-19 found the legs knock-kneed, then bowlegged)
     piv[TOOL] = [sh + 1.0, 0.5, 18.6];
     for (l, r) in [(UPPER_L, UPPER_R), (LOWER_L, LOWER_R), (THIGH_L, THIGH_R), (SHIN_L, SHIN_R), (FOOT_L, FOOT_R)] {
         piv[l] = mirror(piv[r]);
@@ -189,6 +277,11 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     // crown of the hair, which otherwise fills the head, loses them (env FOLK_TILT)
     // Heph 2026-12-19: "a clamped delta hack to the neck bend based on the dot product of head facing to camera
     // direction": full lean when the face points at the camera, none from the side or behind
+    // Feet stay planted while the hips sway (Heph 2026-12-19: "The legs still sway side to side wrong but
+    // together"): the walk carries the hips sideways and rolls them, and both legs followed. Each thigh's spread is
+    // solved so its ankle keeps the sideways place it has with no sway (pelvis not shifted or rolled, and the
+    // legs' shared spread taken out; each leg's own spread, such as a crossing step, is kept).
+    let pose = &legs(pose, &piv);
     let facing = mv(&bone_moves(pose, &piv)[HEAD].m, [0.0, 1.0, 0.0]);
     let toward = facing[1] / (facing[0] * facing[0] + facing[1] * facing[1]).sqrt().max(1e-4);
     let mut pose = *pose;
@@ -228,11 +321,11 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
     for (th, sn, ft, sx) in [(THIGH_R, SHIN_R, FOOT_R, 1.0f32), (THIGH_L, SHIN_L, FOOT_L, -1.0)] {
         let (hp, kn, an) = (piv0[th], piv0[sn], piv0[ft]);
         // thigh full at the hip, tapering to the knee, its mass at the front
-        pieces.push((th, Shape::Tube(hp, kn, m(2.6, 2.5), m(1.65, 1.75))));
-        pieces.push((th, Shape::Ell([sx * (hp[0].abs() + 0.6), 0.5, 15.2], [m(2.1, 2.0), 2.3, 3.3])));
+        pieces.push((th, Shape::Tube(hp, kn, m(2.25, 2.2), m(1.6, 1.7))));
+        pieces.push((th, Shape::Ell([sx * (hp[0].abs() + 0.45), 0.5, 15.0], [m(2.0, 1.9), 2.2, 3.4])));
         // shin with a calf at the back, slim ankle
         pieces.push((sn, Shape::Tube(kn, an, m(1.55, 1.7), m(0.95, 1.05))));
-        pieces.push((sn, Shape::Ell([sx * (kn[0].abs() + 0.1), -0.5, 7.6], [m(1.5, 1.7), 1.6, 2.5])));
+        pieces.push((sn, Shape::Ell([sx * (kn[0].abs() + 0.05), -0.5, 7.6], [m(1.5, 1.7), 1.6, 2.5])));
         // small feet
         pieces.push((ft, Shape::Ell([sx * an[0].abs(), 1.0, 1.0], [m(1.2, 1.35), m(2.2, 2.5), 1.05])));
     }
@@ -385,8 +478,8 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         Kit::Monk => {
             // baggy trousers, gathered at the ankle
             for (th, sn, sx) in [(THIGH_R, SHIN_R, 1.0f32), (THIGH_L, SHIN_L, -1.0)] {
-                shells.push(Part { shape: mv(Shape::Ell([sx * 3.2, 0.2, 14.6], [3.0, 3.0, 4.6]), th), mat: Mat::Trousers });
-                shells.push(Part { shape: mv(Shape::Ell([sx * 3.2, 0.3, 6.6], [2.6, 2.7, 4.0]), sn), mat: Mat::Trousers });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 2.9, 0.2, 14.6], [3.0, 3.0, 4.6]), th), mat: Mat::Trousers });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 2.8, 0.3, 6.6], [2.6, 2.7, 4.0]), sn), mat: Mat::Trousers });
             }
             // the sash's tail at her left hip
             shells.push(Part { shape: mv(Shape::Tube([-3.6, 1.2, 20.8], [-4.0, 1.6, 15.6], 1.0, 0.7), PELVIS), mat: Mat::Apron });
@@ -400,7 +493,7 @@ pub fn folk(kit: Kit, pose: &Pose) -> Figure {
         Kit::Bard => {
             // boot cuffs
             for (sn, sx) in [(SHIN_R, 1.0f32), (SHIN_L, -1.0)] {
-                shells.push(Part { shape: mv(Shape::Ell([sx * 3.1, 0.0, 8.6], [2.0, 2.0, 1.0]), sn), mat: Mat::Boots });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 2.7, 0.0, 8.6], [2.0, 2.0, 1.0]), sn), mat: Mat::Boots });
             }
         }
     }
