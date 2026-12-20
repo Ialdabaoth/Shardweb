@@ -147,6 +147,13 @@ pub enum Shape {
     And(Box<Shape>, Box<Shape>),
     /// A shape carried by a rigid move (given here as its inverse: world to the shape's own place).
     Moved(Box<Shape>, Rigid),
+    /// A loft through sections (z, cx, cy, rx, ry), each a superellipse of power n, smoothly interpolated.
+    Loft(Vec<[f32; 5]>, f32),
+    /// Any of these.
+    Or(Vec<Shape>),
+    /// One piece of a smooth body: the whole set blended (smooth union, width k), claimed only where piece i is
+    /// the nearest and (if given) inside the region, measured in piece i's rest place.
+    Group(std::sync::Arc<Vec<Shape>>, f32, usize, Option<Box<Shape>>),
 }
 
 impl Shape {
@@ -160,7 +167,9 @@ impl Shape {
             Shape::Boxy(c, h, r) => Shape::Boxy(f(*c), sc(*h), r * rk),
             Shape::Cut(a, b) => Shape::Cut(Box::new(a.map(f, k)), Box::new(b.map(f, k))),
             Shape::And(a, b) => Shape::And(Box::new(a.map(f, k)), Box::new(b.map(f, k))),
-            Shape::Moved(..) => unreachable!("map before moving"),
+            Shape::Moved(..) | Shape::Group(..) => unreachable!("map before moving"),
+            Shape::Loft(secs, n) => Shape::Loft(secs.iter().map(|q| { let c = f([q[1], q[2], q[0]]); [c[2], c[0], c[1], q[3] * k[0], q[4] * k[1]] }).collect(), *n),
+            Shape::Or(v) => Shape::Or(v.iter().map(|a| a.map(f, k)).collect()),
         }
     }
 
@@ -170,6 +179,9 @@ impl Shape {
             Shape::Ell(c, _) | Shape::Boxy(c, _, _) => *c,
             Shape::Tube(a, b, _, _) => mul(add(*a, *b), 0.5),
             Shape::Cut(a, _) | Shape::And(a, _) | Shape::Moved(a, _) => a.middle(),
+            Shape::Loft(secs, _) => { let q = secs[secs.len() / 2]; [q[1], q[2], q[0]] }
+            Shape::Or(v) => v[0].middle(),
+            Shape::Group(all, _, i, _) => all[*i].middle(),
         }
     }
 
@@ -192,9 +204,42 @@ impl Shape {
             Shape::Cut(a, b) => a.d(p).max(-b.d(p)),
             Shape::And(a, b) => a.d(p).max(b.d(p)),
             Shape::Moved(a, back) => a.d(back.apply(p)),
+            Shape::Loft(secs, n) => folk::loft_d(secs, *n, p),
+            Shape::Or(v) => v.iter().fold(f32::MAX, |m, a| m.min(a.d(p))),
+            Shape::Group(all, k, i, region) => {
+                let (mut u, mut best, mut arg) = (f32::MAX, f32::MAX, 0);
+                for (j, a) in all.iter().enumerate() {
+                    let d = a.d(p);
+                    u = if j == 0 { d } else { smin(u, d, *k) };
+                    if d < best {
+                        best = d;
+                        arg = j;
+                    }
+                }
+                let mine = arg == *i && region.as_ref().map_or(true, |r| r.d(match &all[*i] { Shape::Moved(_, b) => b.apply(p), _ => p }) <= 0.0);
+                if mine { u } else { u.max(0.05) }
+            }
+        }
+    }
+
+    /// The distance to shade by: a smooth body's piece is shaded as the whole body.
+    fn shade_d(&self, p: V3) -> f32 {
+        match self {
+            Shape::Group(all, k, _, _) => all.iter().enumerate().fold(f32::MAX, |u, (j, a)| if j == 0 { a.d(p) } else { smin(u, a.d(p), *k) }),
+            _ => self.d(p),
+        }
+    }
+    /// Parts of one smooth body count as one holder (for shade from what hangs over).
+    fn owner(&self, i: usize) -> usize {
+        match self {
+            Shape::Group(all, ..) => std::sync::Arc::as_ptr(all) as usize,
+            _ => i,
         }
     }
 }
+
+#[path = "folk.rs"]
+pub mod folk;
 
 pub struct Part {
     pub shape: Shape,
@@ -345,6 +390,8 @@ pub struct Figure {
     /// The skeleton as posed, bone by bone (from, to), for looking at a pose without its flesh.
     pub bones: Vec<(V3, V3)>,
     pub pal: Pal,
+    /// Face marks painted in screen px about points on the head (the rebuilt folk): see folk::paint.
+    pub feats: Vec<folk::Feat>,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -424,9 +471,9 @@ impl Figure {
                     let part = &self.parts[holder[at(x as usize, y as usize, z as usize)]].shape;
                     let e = 0.7 / r;
                     let n = unit([
-                        part.d(add(p, [e, 0.0, 0.0])) - part.d(sub(p, [e, 0.0, 0.0])),
-                        part.d(add(p, [0.0, e, 0.0])) - part.d(sub(p, [0.0, e, 0.0])),
-                        part.d(add(p, [0.0, 0.0, e])) - part.d(sub(p, [0.0, 0.0, e])),
+                        part.shade_d(add(p, [e, 0.0, 0.0])) - part.shade_d(sub(p, [e, 0.0, 0.0])),
+                        part.shade_d(add(p, [0.0, e, 0.0])) - part.shade_d(sub(p, [0.0, e, 0.0])),
+                        part.shade_d(add(p, [0.0, 0.0, e])) - part.shade_d(sub(p, [0.0, 0.0, e])),
                     ]);
                     // trim: only the bottom hem of trimmed cloth (bronze is an accent, not a border)
                     let edge = m.trimmed() && get(x, y, z - 1) != Some(m) && get(x, y, z + 1) == Some(m);
@@ -434,12 +481,12 @@ impl Figure {
                     let ramp = if edge { &self.pal.trim } else { self.ramp(m) };
                     // shade from what hangs over it: the fringe on the brow, the chin on the neck, the head on the
                     // shoulders, the bib on the belly (solid voxels of another part above, and above toward the front)
-                    let me = holder[at(x as usize, y as usize, z as usize)];
+                    let me = self.parts[holder[at(x as usize, y as usize, z as usize)]].shape.owner(holder[at(x as usize, y as usize, z as usize)]);
                     let mut above = 0;
                     for k in 1..=6 {
                         for dy in [0, 1, 2] {
                             let (ux, uy, uz) = (x, y + dy * k / 3, z + k);
-                            if get(ux, uy, uz).is_some_and(|o| o != Mat::Gem) && holder[at(ux as usize, uy as usize, uz as usize)] != me && get(ux, uy, uz) != Some(m) {
+                            if get(ux, uy, uz).is_some_and(|o| o != Mat::Gem) && { let o = holder[at(ux as usize, uy as usize, uz as usize)]; self.parts[o].shape.owner(o) != me } && get(ux, uy, uz) != Some(m) {
                                 above += 1;
                                 break;
                             }
@@ -520,6 +567,7 @@ impl Figure {
                 }
             }
         }
+        folk::paint(&self.feats, &mut s, &get, r);
         s
     }
 }
@@ -799,7 +847,7 @@ pub fn eagle(k: usize) -> Figure {
         p.push(tube(add(c, [sx * 4.4, -0.2, 0.3 + flap]), add(c, [sx * 7.6, -1.0, 0.3 + flap * 1.9]), 1.3, 0.6, Mat::Hair));
     }
     p.push(ell(c, [1.7, 3.0, 1.5], Mat::Hair));
-    Figure { parts: p, face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
+    Figure { parts: p, face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: Pal { skin: WHITE, hair: BROWN, trim: GOLD, ..SMITH.pal } }
 }
 
 /// A person: `look` on the shared body and rig, in `pose`, at `build`.
@@ -1608,7 +1656,7 @@ pub fn person(look: &Look, pose: &Pose, build: &Build) -> Figure {
         (j(UPPER_R), j(LOWER_R)), (j(LOWER_R), hand_r), (j(UPPER_L), j(LOWER_L)), (j(LOWER_L), hand_l),
         (j(THIGH_R), j(SHIN_R)), (j(SHIN_R), j(FOOT_R)), (j(FOOT_R), toe_r), (j(THIGH_L), j(SHIN_L)), (j(SHIN_L), j(FOOT_L)), (j(FOOT_L), toe_l),
     ];
-    Figure { parts, face, face2, bones: skeleton, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal }
+    Figure { parts, face, face2, bones: skeleton, head: moves[HEAD].apply(new_head), carry: moves[HEAD], hips: moves[PELVIS], hands: [moves[LOWER_R].apply(squash(hand)), moves[LOWER_L].apply(squash(lhand))], marks: [moves[TOOL].apply(squash(add(hand, [0.0, 2.0, -7.6]))), moves[LOWER_L].apply(squash(add(lhand, [-0.4, 2.5, -1.0])))], feet: [moves[FOOT_R].apply(squash([2.4, 1.0, 1.5])), moves[FOOT_L].apply(squash([-2.4, 1.0, 1.5]))], pal: look.pal, feats: vec![] }
 }
 
 /// How much the body below the head is shortened (chibi: about two and a half heads in all).
@@ -2343,7 +2391,7 @@ pub const LINK_GAP: f32 = 2.6;
 pub fn link(braid: bool, k: usize) -> Sheet {
     let (r, mat) = if braid { (BRAID[k], if k == BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair }) } else { (SASH[k], Mat::Shirt) };
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: MONK.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: MONK.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2428,7 +2476,7 @@ pub fn bless_link(k: usize) -> Sheet {
     let r = BLESS_BRAID[k];
     let w = (2.0 * r).ceil() as usize + 2;
     let mat = if k == BLESS_BRAID.len() - 2 { Mat::Bronze } else { Mat::Hair };
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: WHITE_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.9, r * 1.1], mat)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: WHITE_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2566,7 +2614,7 @@ pub const MAGE_LOCK: [f32; 7] = [2.6, 2.5, 2.4, 2.2, 2.0, 1.7, 1.3];
 pub fn mage_lock(k: usize) -> Sheet {
     let r = MAGE_LOCK[k];
     let w = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: BLACK_MAGE.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, w as f32 * 0.5], [r, r * 0.8, r * 1.1], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: BLACK_MAGE.pal };
     fig.sheet(w, w, w + 1)
 }
 
@@ -2774,6 +2822,6 @@ pub fn lock(k: usize) -> Sheet {
     let w = (2.0 * (r + 1.0)).ceil() as usize + 2;
     let h = (2.0 * r).ceil() as usize + 2;
     let c = (2.0 * r).ceil() as usize + 2;
-    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: SMITH.pal };
+    let fig = Figure { parts: vec![ell([0.0, 0.0, c as f32 * 0.5], [r + 0.9, r, r * 0.95], Mat::Hair)], face: vec![], face2: vec![], feats: vec![], head: [0.0, 0.0, -100.0], carry: Rigid::ID, hips: Rigid::ID, hands: [[0.0; 3]; 2], marks: [[0.0; 3]; 2], feet: [[0.0; 3]; 2], bones: vec![], pal: SMITH.pal };
     fig.sheet(w, h, c)
 }

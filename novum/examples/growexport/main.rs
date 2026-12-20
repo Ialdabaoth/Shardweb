@@ -391,6 +391,24 @@ fn main() {
     // SKELETON=who:a,b,c prints a skeleton (from, to per bone) for those frames and stops. who: monk-kata,
     // red-kata, mage-cast, bless-cast, or a class name for its idle (fighter, thief, white-mage, black-mage,
     // green-mage, smith, monk, sage, red-mage, bard)
+    // FOLK=dir: the rebuilt folk (folk.rs), four test characters in three views each
+    if let Ok(dir) = std::env::var("FOLK") {
+        use people::folk::{folk, Kit};
+        let ev = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        for (name, kit) in [("monk", Kit::Monk), ("white-mage", Kit::WhiteMage), ("bard", Kit::Bard), ("fighter", Kit::Fighter)] {
+            for (view, yaw) in [("front", 0.0f32), ("three", 0.6), ("side", 1.5708)] {
+                let mut pose = people::Pose::default();
+                pose.turn[people::PELVIS][2] = yaw;
+                
+                let t = std::time::Instant::now();
+                let fig = folk(kit, &pose);
+                let (rgba, w, h) = grow::preview(&people::grounded(&fig, 56, 56, 70).0, 1, [70, 120, 60]);
+                eprintln!("{name} {view} {:?}", t.elapsed());
+                susuki::render::write_png(Path::new(&format!("{dir}/{name}-{view}.png")), &rgba, w as u32, h as u32).expect("write preview");
+            }
+        }
+        return;
+    }
     // FACES=dir: each head and face design on two women and two men, one small png each (tools compose a sheet)
     if let Ok(dir) = std::env::var("FACES") {
         let who = [("monk", people::MONK, false), ("white-mage", people::WHITE_MAGE, false), ("bard", people::BARD, true), ("fighter", people::FIGHTER, true)];

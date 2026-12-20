@@ -1,0 +1,454 @@
+//! The folk, rebuilt from first principles (Heph 2026-12-19: "rebuild the bodies and heads completely from
+//! scratch ... start over from first principles and the guidance i provided").
+//!
+//! The guidance, in his words and from his reference sheet:
+//! - proportions of the reference: about 3 heads tall, the head (with hair) about a third of the height and wider
+//!   than the shoulders, arms hanging just off the body with the hands at the crotch, legs about a third;
+//! - "widest is roughly correct dimensions" (the T candidate: about 54 px tall, 26 wide);
+//! - not "rigid cylindrical legs and arms": the body is one smooth blended form, limbs taper and bulge;
+//! - "a heart face": wide cheeks, a small pointed chin (a blunter jaw for men);
+//! - no stamped faces: the face is 3D on the head; but the eyes are designed in screen px ("not square or
+//!   triangular", "more whites", "at least a 2x2 iris") and painted onto the head where those px fall, so they
+//!   turn with it;
+//! - no shading next to an eye: the face is one flat tone (`Mat::Face`).
+//!
+//! Units are voxels (one screen px across). The skeleton and every pose are the game's own (people.rs).
+
+use super::*;
+use std::sync::Arc;
+
+/// A face mark: px (screen dx, dy, colour) about a point of the head, posed into the world.
+#[derive(Clone)]
+pub struct Feat {
+    pub at: V3,
+    pub px: Vec<(i32, i32, [u8; 3])>,
+    /// How far from `at` a painted voxel may be (so a mark hidden behind the head paints nothing).
+    pub reach: f32,
+}
+
+/// The loft's distance (see Shape::Loft).
+pub fn loft_d(secs: &[[f32; 5]], n: f32, p: V3) -> f32 {
+    let (z0, zn) = (secs[0][0], secs[secs.len() - 1][0]);
+    let zc = p[2].clamp(z0, zn);
+    let i = (0..secs.len() - 1).find(|&i| zc <= secs[i + 1][0]).unwrap_or(secs.len() - 2);
+    let (a, b) = (secs[i], secs[i + 1]);
+    let t = ((zc - a[0]) / (b[0] - a[0]).max(1e-4)).clamp(0.0, 1.0);
+    let p0 = if i > 0 { secs[i - 1] } else { a };
+    let p3 = if i + 2 < secs.len() { secs[i + 2] } else { b };
+    let cr = |c: usize| {
+        let (q0, q1, q2, q3) = (p0[c], a[c], b[c], p3[c]);
+        0.5 * (2.0 * q1 + (q2 - q0) * t + (2.0 * q0 - 5.0 * q1 + 4.0 * q2 - q3) * t * t + (3.0 * q1 - q0 - 3.0 * q2 + q3) * t * t * t)
+    };
+    let (cx, cy, rx, ry) = (cr(1), cr(2), cr(3).max(0.05), cr(4).max(0.05));
+    let (dx, dy) = ((p[0] - cx).abs() / rx, (p[1] - cy).abs() / ry);
+    let k = (dx.powf(n) + dy.powf(n)).powf(1.0 / n);
+    let d2 = (k - 1.0) * rx.min(ry);
+    let dz = (z0 - p[2]).max(p[2] - zn);
+    if dz > 0.0 { (d2.max(0.0).powi(2) + dz * dz).sqrt() } else { d2.max(dz) }
+}
+
+/// Paint the marks: each px goes on the voxel the camera sees there (the preview's projection: a voxel at sheet
+/// (x, y, z) shows at column x, row floor(y * 0.75) - z; the highest voxel wins), if it is skin near the mark.
+pub fn paint(feats: &[Feat], s: &mut Sheet, get: &dyn Fn(i32, i32, i32) -> Option<Mat>, r: f32) {
+    let (w, h, count) = (s.w as i32, s.h as i32, s.count as i32);
+    let index = |v: V3| [(v[0] * r + w as f32 * 0.5).floor() as i32, (v[1] * r + h as f32 * 0.5).floor() as i32, (v[2] * r).floor() as i32];
+    let row = |y: i32, z: i32| (y as f32 * 0.75).floor() as i32 - z;
+    for f in feats {
+        let a = index(f.at);
+        let (col0, row0) = (a[0], row(a[1], a[2]));
+        for &(dx, dy, c) in &f.px {
+            let (x, want) = (col0 + dx, row0 + dy);
+            // the highest voxel showing at this px, and of those the frontmost
+            let mut seen = None;
+            'z: for z in (0..count).rev() {
+                for y in (0..h).rev() {
+                    if row(y, z) == want && get(x, y, z).is_some() {
+                        seen = Some((x, y, z));
+                        break 'z;
+                    }
+                }
+            }
+            if let Some((x, y, z)) = seen {
+                let d = len(sub([x as f32, y as f32, z as f32], [a[0] as f32, a[1] as f32, a[2] as f32]));
+                if d <= f.reach * r && matches!(get(x, y, z), Some(Mat::Face | Mat::Skin)) {
+                    s.set(z, x, y, c);
+                }
+            }
+        }
+    }
+}
+
+fn mirror(v: V3) -> V3 {
+    [-v[0], v[1], v[2]]
+}
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
+
+/// Who: a woman or a man, and what they wear.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kit {
+    Monk,
+    WhiteMage,
+    Bard,
+    Fighter,
+}
+
+/// The heart head: sections (z, cx, cy, rx, ry), wide at the cheekbones, tapering to a small chin.
+fn head_secs(male: bool) -> Vec<[f32; 5]> {
+    if male {
+        vec![
+            [32.4, 0.0, 1.3, 1.4, 1.0],
+            [33.2, 0.0, 1.0, 3.0, 2.2],
+            [34.6, 0.0, 0.6, 5.0, 3.3],
+            [36.3, 0.0, 0.3, 6.4, 4.0],
+            [38.2, 0.0, 0.1, 6.9, 4.4],
+            [40.6, 0.0, 0.0, 7.0, 4.7],
+            [43.2, 0.0, -0.2, 6.6, 4.7],
+            [45.4, 0.0, -0.4, 5.0, 3.9],
+            [46.8, 0.0, -0.5, 2.6, 2.2],
+            [47.3, 0.0, -0.5, 0.6, 0.6],
+        ]
+    } else {
+        vec![
+            [32.6, 0.0, 1.4, 0.7, 0.7],
+            [33.4, 0.0, 1.1, 2.1, 1.8],
+            [34.8, 0.0, 0.7, 4.3, 3.0],
+            [36.4, 0.0, 0.3, 6.2, 3.9],
+            [38.2, 0.0, 0.1, 7.0, 4.4],
+            [40.6, 0.0, 0.0, 7.1, 4.7],
+            [43.2, 0.0, -0.2, 6.7, 4.7],
+            [45.4, 0.0, -0.4, 5.1, 3.9],
+            [46.8, 0.0, -0.5, 2.6, 2.2],
+            [47.3, 0.0, -0.5, 0.6, 0.6],
+        ]
+    }
+}
+fn inflate(secs: &[[f32; 5]], dr: f32, top: f32) -> Vec<[f32; 5]> {
+    let n = secs.len();
+    secs.iter().enumerate().map(|(i, q)| [q[0] + if i == n - 1 { top } else if i == n - 2 { top * 0.7 } else { 0.0 }, q[1], q[2], q[3] + dr, q[4] + dr]).collect()
+}
+
+/// The eyes, mouth and (for men) brows, designed in screen px. Left eye (screen left, u -4..-2 about the head's
+/// middle), the right one its mirror (u' = -1 - u): a soft dark top two wide, a 2x2 iris (its dark at the top),
+/// a white on the outer side of both iris rows; the outer-upper corner left as skin, so the eye reads round, not
+/// square or triangular.
+fn eyes(iris: [[u8; 3]; 3], skin: Ramp, hair: Ramp, male: bool) -> (Vec<(i32, i32, [u8; 3])>, Vec<(i32, i32, [u8; 3])>) {
+    let top = mix(iris[0], [24, 16, 28], 0.45);
+    let soft = mix(top, skin[2], 0.55);
+    let white = [238, 242, 252];
+    let mut left = vec![(-1, 0, soft), (0, 0, top), (1, 0, top), (-1, 1, white), (0, 1, iris[0]), (1, 1, iris[1]), (-1, 2, white), (0, 2, iris[1]), (1, 2, iris[2])];
+    // a taller eye (env FOLK_EYE=3): the iris three rows, its light at the bottom, the white beside the top two
+    if std::env::var("FOLK_EYE").as_deref() == Ok("3") {
+        left = vec![(-1, 0, soft), (0, 0, top), (1, 0, top), (-1, 1, white), (0, 1, iris[0]), (1, 1, iris[0]), (-1, 2, white), (0, 2, iris[1]), (1, 2, iris[1]), (0, 3, iris[2]), (1, 3, iris[2])];
+    }
+    if male {
+        let brow = mix(hair[0], skin[1], 0.25);
+        left.extend([(-1, -2, brow), (0, -2, brow), (1, -2, brow)]);
+    }
+    let right = left.iter().map(|&(u, v, c)| (-u, v, c)).collect();
+    (left, right)
+}
+
+/// A figure of the rebuilt folk in `pose`.
+pub fn folk(kit: Kit, pose: &Pose) -> Figure {
+    let male = matches!(kit, Kit::Bard | Kit::Fighter);
+    let look = match kit {
+        Kit::Monk => MONK,
+        Kit::WhiteMage => WHITE_MAGE,
+        Kit::Bard => BARD,
+        Kit::Fighter => FIGHTER,
+    };
+    let m = |f: f32, v: f32| if male { v } else { f };
+    // the skeleton at rest
+    let sh = m(5.0, 5.7);
+    let mut piv = [[0.0f32; 3]; BONES];
+    piv[PELVIS] = [0.0, 0.0, 19.5];
+    piv[TORSO] = [0.0, 0.0, 22.0];
+    piv[CHEST] = [0.0, 0.0, 26.0];
+    piv[HEAD] = [0.0, 0.3, 32.6];
+    piv[UPPER_R] = [sh, 0.0, 30.0];
+    piv[LOWER_R] = [sh + 0.6, -0.2, 24.6];
+    piv[THIGH_R] = [m(2.5, 2.4), 0.0, 18.6];
+    piv[SHIN_R] = [m(2.7, 2.6), 0.3, 10.4];
+    piv[FOOT_R] = [m(2.8, 2.8), -0.1, 2.3];
+    piv[TOOL] = [sh + 1.0, 0.5, 18.6];
+    for (l, r) in [(UPPER_L, UPPER_R), (LOWER_L, LOWER_R), (THIGH_L, THIGH_R), (SHIN_L, SHIN_R), (FOOT_L, FOOT_R)] {
+        piv[l] = mirror(piv[r]);
+    }
+    // the whole figure is modelled at about 48 px and then scaled to the reference's size (env FOLK_XY, FOLK_Z)
+    let ev = |k: &str, v: f32| std::env::var(k).ok().and_then(|x| x.parse().ok()).unwrap_or(v);
+    let kk = [ev("FOLK_XY", 1.38), ev("FOLK_XY", 1.38), ev("FOLK_Z", 1.12)];
+    let scale = move |v: V3| [v[0] * kk[0], v[1] * kk[1], v[2] * kk[2]];
+    let sc = move |s: &Shape| s.map(&scale, kk);
+    for v in piv.iter_mut() {
+        *v = scale(*v);
+    }
+    // the head leans back toward the camera (it looks down at about 40 degrees): the face gains rows and the
+    // crown of the hair, which otherwise fills the head, loses them (env FOLK_TILT)
+    let mut pose = *pose;
+    pose.turn[HEAD][0] += ev("FOLK_TILT", 0.45);
+    let moves = bone_moves(&pose, &piv);
+    let mv = |s: Shape, b: usize| Shape::Moved(Box::new(sc(&s)), moves[b].inverse());
+    // the rest pivots as modelled (the pieces below are written in these numbers)
+    let piv0 = piv.map(|v| [v[0] / kk[0], v[1] / kk[1], v[2] / kk[2]]);
+
+    // ---- the body: one smooth form, piece by piece (bone, shape at rest)
+    let mut pieces: Vec<(usize, Shape)> = vec![];
+    let loft = |v: Vec<[f32; 5]>, n: f32| Shape::Loft(v, n);
+    // hips and seat
+    pieces.push((PELVIS, loft(vec![[16.4, 0.0, -0.1, m(4.3, 3.9), m(2.9, 2.7)], [18.6, 0.0, -0.2, m(4.9, 4.2), m(3.2, 2.9)], [20.6, 0.0, 0.0, m(4.4, 4.1), m(2.9, 2.8)], [22.0, 0.0, 0.0, m(3.8, 4.0), m(2.6, 2.7)]], 2.3)));
+    // waist
+    pieces.push((TORSO, loft(vec![[21.4, 0.0, 0.0, m(3.9, 4.1), m(2.6, 2.7)], [23.8, 0.0, 0.1, m(3.5, 4.1), m(2.4, 2.7)], [26.0, 0.0, 0.1, m(3.9, 4.6), m(2.6, 2.9)]], 2.3)));
+    // chest, wide and soft at the shoulders
+    pieces.push((CHEST, loft(vec![[25.4, 0.0, 0.1, m(3.9, 4.6), m(2.6, 2.9)], [27.6, 0.0, 0.2, m(4.5, 5.3), m(3.0, 3.3)], [29.6, 0.0, 0.0, m(4.8, 5.7), m(2.9, 3.1)], [30.8, 0.0, -0.1, m(4.4, 5.3), m(2.4, 2.6)], [31.6, 0.0, -0.1, m(2.4, 2.8), m(1.8, 2.0)]], 2.4)));
+    if !male {
+        for sx in [-1.0, 1.0] {
+            pieces.push((CHEST, Shape::Ell([sx * 1.9, 1.5, 27.6], [1.8, 1.5, 1.5])));
+        }
+    }
+    for (up, lo, sx) in [(UPPER_R, LOWER_R, 1.0f32), (UPPER_L, LOWER_L, -1.0)] {
+        let s = piv0[up];
+        let e = piv0[lo];
+        let wr = [sx * (sh + 0.9), 0.3, 19.8];
+        // shoulder cap, upper arm tapering to the elbow with a soft biceps
+        pieces.push((CHEST, Shape::Ell([sx * (sh - 0.4), 0.0, 30.0], [m(1.9, 2.2), 1.8, 1.6])));
+        pieces.push((up, Shape::Tube(s, e, m(1.6, 1.85), m(1.2, 1.4))));
+        pieces.push((up, Shape::Ell([sx * (sh + 0.3), 0.3, 27.3], [m(1.4, 1.7), m(1.4, 1.6), 2.2])));
+        // forearm full under the elbow, slim wrist, a small hand
+        pieces.push((lo, Shape::Tube(e, wr, m(1.25, 1.45), m(0.85, 1.0))));
+        pieces.push((lo, Shape::Ell([sx * (sh + 0.7), 0.1, 22.9], [m(1.3, 1.55), m(1.3, 1.5), 1.8])));
+        pieces.push((lo, Shape::Ell([sx * (sh + 1.0), 0.5, 18.6], [m(1.0, 1.15), m(1.3, 1.4), m(1.5, 1.6)])));
+    }
+    for (th, sn, ft, sx) in [(THIGH_R, SHIN_R, FOOT_R, 1.0f32), (THIGH_L, SHIN_L, FOOT_L, -1.0)] {
+        let (hp, kn, an) = (piv0[th], piv0[sn], piv0[ft]);
+        // thigh full at the hip, tapering to the knee, its mass at the front
+        pieces.push((th, Shape::Tube(hp, kn, m(2.6, 2.5), m(1.65, 1.75))));
+        pieces.push((th, Shape::Ell([sx * (hp[0].abs() + 0.1), 0.5, 15.2], [m(2.3, 2.2), 2.3, 3.3])));
+        // shin with a calf at the back, slim ankle
+        pieces.push((sn, Shape::Tube(kn, an, m(1.55, 1.7), m(0.95, 1.05))));
+        pieces.push((sn, Shape::Ell([sx * (kn[0].abs() + 0.05), -0.5, 7.6], [m(1.5, 1.7), 1.6, 2.5])));
+        // small feet
+        pieces.push((ft, Shape::Ell([sx * an[0].abs(), 1.0, 1.0], [m(1.2, 1.35), m(2.2, 2.5), 1.05])));
+    }
+    // the neck
+    pieces.push((CHEST, Shape::Tube([0.0, 0.0, 30.6], [0.0, 0.4, 34.0], m(1.4, 1.7), m(1.35, 1.6))));
+
+    // ---- clothes: which material each body piece wears, and where (regions in the piece's rest place)
+    let body = Arc::new(pieces.iter().map(|(b, s)| mv(s.clone_shape(), *b)).collect::<Vec<_>>());
+    let below = |z: f32| Shape::Boxy([0.0, 0.0, z - 50.0], [60.0, 60.0, 50.0], 0.0);
+    let above = |z: f32| Shape::Boxy([0.0, 0.0, z + 50.0], [60.0, 60.0, 50.0], 0.0);
+    let mut parts: Vec<Part> = vec![];
+    let mut shells: Vec<Part> = vec![];
+    // what each piece wears: a list of (region, material), the first that holds the point; None = everywhere
+    let wear = |i: usize, b: usize, z_mid: f32| -> Vec<(Option<Shape>, Mat)> {
+        let arm = matches!(b, UPPER_R | UPPER_L | LOWER_R | LOWER_L);
+        let hand = matches!(b, LOWER_R | LOWER_L) && z_mid < 19.5;
+        let leg = matches!(b, THIGH_R | THIGH_L | SHIN_R | SHIN_L);
+        let foot = matches!(b, FOOT_R | FOOT_L);
+        let neck = i == pieces.len() - 1;
+        let _ = i;
+        match kit {
+            // saffron crop top, bare midriff and arms, a pink sash at the hips, baggy pink trousers, slippers
+            Kit::Monk => match b {
+                CHEST if neck => vec![(None, Mat::Skin)],
+                CHEST => vec![(Some(Shape::And(Box::new(above(26.2)), Box::new(Shape::Boxy([0.0, 0.0, 28.0], [4.6, 9.0, 4.0], 1.0)))), Mat::Shirt), (None, Mat::Skin)],
+                TORSO => vec![(Some(below(22.6)), Mat::Apron), (None, Mat::Skin)],
+                PELVIS => vec![(Some(above(20.6)), Mat::Apron), (None, Mat::Trousers)],
+                _ if leg => vec![(None, Mat::Trousers)],
+                _ if foot => vec![(None, Mat::Boots)],
+                _ => vec![(None, Mat::Skin)],
+            },
+            // white top with wide sleeves, red hakama (a shell), white socks
+            Kit::WhiteMage => match b {
+                CHEST if neck => vec![(Some(below(31.2)), Mat::Shirt), (None, Mat::Skin)],
+                CHEST | TORSO | PELVIS => vec![(None, Mat::Shirt)],
+                _ if hand => vec![(None, Mat::Skin)],
+                _ if arm => vec![(None, Mat::Shirt)],
+                _ if leg => vec![(None, Mat::Trousers)],
+                _ if foot => vec![(None, Mat::Boots)],
+                _ => vec![(None, Mat::Skin)],
+            },
+            // rose shirt, a green vest open down the front, cream trousers into tall boots
+            Kit::Bard => match b {
+                CHEST if neck => vec![(Some(below(31.0)), Mat::Shirt), (None, Mat::Skin)],
+                CHEST | TORSO => vec![(Some(Shape::Cut(Box::new(above(20.0)), Box::new(Shape::Boxy([0.0, 4.0, 26.0], [1.1, 2.5, 8.0], 0.4)))), Mat::Apron), (None, Mat::Shirt)],
+                PELVIS => vec![(Some(above(20.8)), Mat::Apron), (None, Mat::Trousers)],
+                _ if hand => vec![(None, Mat::Skin)],
+                _ if arm => vec![(None, Mat::Shirt)],
+                SHIN_R | SHIN_L => vec![(Some(below(8.4)), Mat::Boots), (None, Mat::Trousers)],
+                _ if leg => vec![(None, Mat::Trousers)],
+                _ if foot => vec![(None, Mat::Boots)],
+                _ => vec![(None, Mat::Skin)],
+            },
+            // steel breastplate over navy, navy sleeves and trousers, steel greaves and gauntlets
+            Kit::Fighter => match b {
+                CHEST if neck => vec![(Some(below(31.0)), Mat::Shirt), (None, Mat::Skin)],
+                CHEST => vec![(None, Mat::Iron)],
+                TORSO => vec![(Some(above(22.2)), Mat::Iron), (None, Mat::Bronze)],
+                PELVIS => vec![(Some(above(20.6)), Mat::Bronze), (None, Mat::Trousers)],
+                _ if hand => vec![(None, Mat::Gloves)],
+                LOWER_R | LOWER_L => vec![(Some(below(23.0)), Mat::Boots), (None, Mat::Shirt)],
+                _ if arm => vec![(None, Mat::Shirt)],
+                SHIN_R | SHIN_L => vec![(None, Mat::Boots)],
+                _ if leg => vec![(None, Mat::Trousers)],
+                _ if foot => vec![(None, Mat::Boots)],
+                _ => vec![(None, Mat::Skin)],
+            },
+        }
+    };
+    for (i, (b, s)) in pieces.iter().enumerate() {
+        for (region, mat) in wear(i, *b, s.middle()[2]) {
+            parts.push(Part { shape: Shape::Group(body.clone(), 0.7, i, region.map(|r| Box::new(sc(&r)))), mat });
+        }
+    }
+
+    // ---- the head: separate from the body, so the chin stays a chin
+    let hs = head_secs(male);
+    let head = Shape::Loft(hs.clone(), 2.4);
+    let front = Shape::Boxy([0.0, 5.0, 36.0], [6.0, 4.0, 5.2], 0.0);
+    let head_parts = vec![
+        Part { shape: mv(Shape::And(Box::new(head.clone_shape()), Box::new(front)), HEAD), mat: Mat::Face },
+        Part { shape: mv(head.clone_shape(), HEAD), mat: Mat::Skin },
+    ];
+
+    // ---- hair: a shell over the head with the face cut out of it (a centre part in the fringe for her), and the
+    // style's own locks
+    let brow = m(40.8, 41.4);
+    let mut window = vec![Shape::Boxy([0.0, 6.0, brow - 5.0], [m(5.0, 5.4), 4.5, 5.0], 1.4)];
+    if !male {
+        window.push(Shape::Ell([0.0, 6.0, brow + 0.2], [1.2, 4.5, 1.2]));
+    }
+    let shell = |dr: f32, top: f32, floor: f32| Shape::Cut(Box::new(Shape::Cut(Box::new(Shape::Loft(inflate(&hs, dr, top), 2.4)), Box::new(Shape::Or(window.iter().map(|w| w.clone_shape()).collect())))), Box::new(below(floor)));
+    let mut hair: Vec<Shape> = vec![];
+    let mut ribbon: Vec<Shape> = vec![];
+    match kit {
+        Kit::Monk => {
+            hair.push(shell(1.1, 0.8, 35.5));
+            for sx in [-1.0f32, 1.0] {
+                // side locks past the cheeks
+                hair.push(Shape::Tube([sx * 6.6, 2.0, 40.0], [sx * 6.0, 2.6, 34.2], 1.5, 1.0));
+                // a knot high on each side of the crown, a ribbon bow on it, a braid hanging behind
+                hair.push(Shape::Ell([sx * 5.6, -1.2, 45.6], [2.0, 2.0, 2.0]));
+                ribbon.push(Shape::Ell([sx * 6.8, -1.6, 44.4], [1.4, 0.9, 0.9]));
+                for k in 0..7 {
+                    let t = k as f32;
+                    hair.push(Shape::Ell([sx * (7.4 + t * 0.25), -2.2 - t * 0.15, 42.6 - t * 2.6], [1.3 - t * 0.07, 1.2, 1.5]));
+                }
+            }
+        }
+        Kit::WhiteMage => {
+            hair.push(shell(1.1, 0.8, 34.6));
+            for sx in [-1.0f32, 1.0] {
+                hair.push(Shape::Tube([sx * 6.7, 2.0, 40.0], [sx * 6.1, 2.6, 32.8], 1.6, 1.1));
+                // low braids from behind the ears, over the front of the shoulders
+                for k in 0..6 {
+                    let t = k as f32;
+                    hair.push(Shape::Ell([sx * (5.4 + t * 0.15), 0.6 + t * 0.35, 34.4 - t * 2.3], [1.3 - t * 0.06, 1.2, 1.4]));
+                }
+                ribbon.push(Shape::Ell([sx * 6.3, 2.7, 20.6], [1.1, 0.9, 0.7]));
+            }
+        }
+        Kit::Bard => {
+            hair.push(shell(1.3, 1.2, 36.2));
+            // soft fluffy lumps round the crown and over the ears
+            for (x, y, z, r) in [(0.0, 1.0, 47.6, 2.4), (-3.6, 0.6, 46.8, 2.2), (3.6, 0.6, 46.8, 2.2), (-6.4, 0.4, 43.4, 2.0), (6.4, 0.4, 43.4, 2.0), (-7.0, 0.8, 39.6, 1.6), (7.0, 0.8, 39.6, 1.6), (0.0, -4.2, 43.0, 2.6), (-1.6, 3.6, 43.6, 1.6), (1.8, 3.6, 43.8, 1.5)] {
+                hair.push(Shape::Ell([x, y, z], [r, r, r * 0.9]));
+            }
+        }
+        Kit::Fighter => {
+            hair.push(shell(0.9, 0.6, 37.6));
+            // short spikes swept up and back
+            for (x, y, z, dx, dy, dz) in [(0.0, 1.5, 46.5, 0.0, -0.5, 3.0), (-3.0, 1.0, 46.0, -1.2, -0.8, 2.4), (3.0, 1.0, 46.0, 1.2, -0.8, 2.4), (-5.4, 0.0, 44.2, -2.0, -0.6, 1.4), (5.4, 0.0, 44.2, 2.0, -0.6, 1.4), (0.0, -3.0, 45.6, 0.0, -2.0, 1.6), (-1.8, 4.2, 42.6, -0.6, 1.2, 0.6), (1.6, 4.2, 42.8, 0.8, 1.2, 0.6)] {
+                hair.push(Shape::Tube([x, y, z], [x + dx, y + dy, z + dz], 1.5, 0.3));
+            }
+        }
+    }
+    let hair_part = Part { shape: mv(Shape::Or(hair), HEAD), mat: Mat::Hair };
+    let ribbon_parts: Vec<Part> = ribbon.into_iter().map(|s| Part { shape: mv(s, HEAD), mat: if kit == Kit::WhiteMage { Mat::Bronze } else { Mat::Wood } }).collect();
+
+    // ---- shells worn over the body
+    match kit {
+        Kit::WhiteMage => {
+            // the hakama flares from the waist to the ankles
+            shells.push(Part { shape: mv(Shape::Loft(vec![[2.2, 0.0, 0.3, 6.0, 4.4], [8.0, 0.0, 0.2, 5.4, 3.9], [14.0, 0.0, 0.0, 4.9, 3.4], [19.0, 0.0, 0.0, 4.6, 3.2], [22.8, 0.0, 0.0, 4.0, 2.8]], 2.2), PELVIS), mat: Mat::Trousers });
+            // wide sleeves hanging from the forearms
+            for (lo, sx) in [(LOWER_R, 1.0f32), (LOWER_L, -1.0)] {
+                shells.push(Part { shape: mv(Shape::Boxy([sx * (sh + 0.8), -0.2, 22.0], [1.7, 2.1, 3.0], 1.3), lo), mat: Mat::Shirt });
+            }
+        }
+        Kit::Monk => {
+            // baggy trousers, gathered at the ankle
+            for (th, sn, sx) in [(THIGH_R, SHIN_R, 1.0f32), (THIGH_L, SHIN_L, -1.0)] {
+                shells.push(Part { shape: mv(Shape::Ell([sx * 2.9, 0.2, 14.6], [3.0, 3.0, 4.6]), th), mat: Mat::Trousers });
+                shells.push(Part { shape: mv(Shape::Ell([sx * 2.9, 0.3, 6.6], [2.6, 2.7, 4.0]), sn), mat: Mat::Trousers });
+            }
+            // the sash's tail at her left hip
+            shells.push(Part { shape: mv(Shape::Tube([-3.6, 1.2, 20.8], [-4.0, 1.6, 15.6], 1.0, 0.7), PELVIS), mat: Mat::Apron });
+        }
+        Kit::Fighter => {
+            // round pauldrons
+            for (up, sx) in [(UPPER_R, 1.0f32), (UPPER_L, -1.0)] {
+                shells.push(Part { shape: mv(Shape::Ell([sx * (sh + 0.2), 0.0, 29.6], [2.5, 2.5, 1.9]), up), mat: Mat::Iron });
+            }
+        }
+        Kit::Bard => {
+            // boot cuffs
+            for (sn, sx) in [(SHIN_R, 1.0f32), (SHIN_L, -1.0)] {
+                shells.push(Part { shape: mv(Shape::Ell([sx * 2.6, 0.0, 8.6], [2.0, 2.0, 1.0]), sn), mat: Mat::Boots });
+            }
+        }
+    }
+
+    // ---- the face marks, at points on the front of the head
+    let surface = |x: f32, z: f32| (0..120).map(|k| 8.0 - k as f32 * 0.1).find(|&y| head.d([x, y, z]) <= 0.0).unwrap_or(4.0);
+    let at = |x: f32, z: f32| moves[HEAD].apply(scale([x, surface(x, z), z]));
+    let eye_z = 38.4;
+    let (le, re) = eyes(look.iris, look.pal.skin, look.pal.hair, male);
+    let mouth = mix(MOUTH, look.pal.skin[2], 0.35);
+    let mut feats = vec![
+        Feat { at: at(-2.5, eye_z), px: le, reach: 3.0 },
+        Feat { at: at(2.5, eye_z), px: re, reach: 3.0 },
+    ];
+    let mz = 34.6;
+    feats.push(Feat { at: at(0.0, mz), px: if male { vec![(-1, 0, mouth), (0, 0, mouth)] } else { vec![(0, 0, mouth)] }, reach: 2.5 });
+
+    let mut all = vec![];
+    all.extend(ribbon_parts);
+    all.push(hair_part);
+    all.extend(head_parts);
+    all.extend(shells);
+    all.extend(parts);
+    let bones = ORDER.iter().filter(|&&b| b != PELVIS && b != TOOL).map(|&b| (moves[PARENT[b]].apply(piv[PARENT[b]]), moves[b].apply(piv[b]))).collect();
+    Figure {
+        parts: all,
+        face: vec![],
+        face2: vec![],
+        feats,
+        head: moves[HEAD].apply(scale([0.0, 0.0, 40.0])),
+        carry: moves[HEAD],
+        hips: moves[PELVIS],
+        hands: [moves[LOWER_R].apply(piv[TOOL]), moves[LOWER_L].apply(mirror(piv[TOOL]))],
+        marks: [moves[LOWER_R].apply(add(piv[TOOL], scale([0.0, 2.0, -7.6]))), moves[LOWER_L].apply(mirror(piv[TOOL]))],
+        feet: [moves[FOOT_R].apply(piv[FOOT_R]), moves[FOOT_L].apply(piv[FOOT_L])],
+        bones,
+        pal: look.pal,
+    }
+}
+
+impl Shape {
+    /// A copy (shapes hold no shared state but a body's Arc).
+    pub fn clone_shape(&self) -> Shape {
+        match self {
+            Shape::Ell(c, r) => Shape::Ell(*c, *r),
+            Shape::Tube(a, b, ra, rb) => Shape::Tube(*a, *b, *ra, *rb),
+            Shape::Boxy(c, h, r) => Shape::Boxy(*c, *h, *r),
+            Shape::Cut(a, b) => Shape::Cut(Box::new(a.clone_shape()), Box::new(b.clone_shape())),
+            Shape::And(a, b) => Shape::And(Box::new(a.clone_shape()), Box::new(b.clone_shape())),
+            Shape::Moved(a, r) => Shape::Moved(Box::new(a.clone_shape()), Rigid { m: r.m, t: r.t }),
+            Shape::Loft(v, n) => Shape::Loft(v.clone(), *n),
+            Shape::Or(v) => Shape::Or(v.iter().map(|a| a.clone_shape()).collect()),
+            Shape::Group(all, k, i, r) => Shape::Group(all.clone(), *k, *i, r.as_ref().map(|b| Box::new(b.clone_shape()))),
+        }
+    }
+}
