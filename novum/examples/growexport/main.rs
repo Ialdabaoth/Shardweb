@@ -569,7 +569,7 @@ fn main() {
     person("smith-tall-ready", &(0..6).map(|k| people::grounded(&people::smith_as(&people::ready(k), &people::TALL), 52, 52, 68).0).collect::<Vec<_>>(), 9, &glow, &mut out);
     person("smith-mid-swing", &(0..10).map(|k| people::grounded(&people::smith_as(&people::swing(k), &people::MID), 52, 52, 60).0).collect::<Vec<_>>(), 12, &glow, &mut out);
     // a candidate for every guild (Heph 2026-12-18), on the middle build: idle, and the ready stance
-    for (name, look) in [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD), ("fighter-gold", people::folk::FIGHTER_GOLD)] {
+    for (name, look) in [("fighter", people::FIGHTER), ("thief", people::THIEF), ("white-mage", people::WHITE_MAGE), ("black-mage", people::BLACK_MAGE), ("green-mage", people::GREEN_MAGE), ("smith2", people::SMITH), ("monk", people::MONK), ("sage", people::SAGE), ("red-mage", people::RED_MAGE), ("bard", people::BARD)] {
         // (the rebuilt folk are bigger: the kata's sheet size)
         let (kw, kh, kc) = people::KATA_SHEET;
         let s = |p: &people::Pose| people::grounded(&people::person(&look, p, &people::MID), kw, kh, kc).0;
@@ -607,7 +607,7 @@ fn main() {
     // the Monk's idle with braids and sashes left off, for the spring chains
     let n = people::stance_frames("monk");
     // walks for the playable meadow (Heph 2026-12-18: "a character selector, a virtual joypad, and some action buttons")
-    for (name, look, bearing) in [("black-mage", &people::BLACK_MAGE, &people::CALM), ("white-mage", &people::WHITE_MAGE, &people::CALM), ("red-mage", &people::RED_MAGE, &people::STOMP), ("fighter", &people::FIGHTER, &people::CALM), ("fighter-gold", &people::folk::FIGHTER_GOLD, &people::CALM)] {
+    for (name, look, bearing) in [("black-mage", &people::BLACK_MAGE, &people::CALM), ("white-mage", &people::WHITE_MAGE, &people::CALM), ("red-mage", &people::RED_MAGE, &people::STOMP), ("fighter", &people::FIGHTER, &people::CALM)] {
         person(&format!("{name}-walk"), &(0..8).map(|k| people::grounded(&people::person(look, &people::Pose { tail: true, ..people::gait(k, bearing) }, &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), 8, &glow, &mut out);
     }
     person("monk-walk", &(0..8).map(|k| people::grounded(&people::person(&people::MONK, &people::gait(k, &people::GRACE), &people::MID), kw, kh, kc).0).collect::<Vec<_>>(), 8, &glow, &mut out);
