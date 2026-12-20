@@ -138,9 +138,10 @@ fn eyes(iris: [[u8; 3]; 3], skin: Ramp, hair: Ramp, male: bool) -> (Vec<(i32, i3
     let soft = mix(top, skin[2], 0.55);
     let white = [238, 242, 252];
     let mut left = vec![(-1, 0, soft), (0, 0, top), (1, 0, top), (-1, 1, white), (0, 1, iris[0]), (1, 1, iris[1]), (-1, 2, white), (0, 2, iris[1]), (1, 2, iris[2])];
-    // a taller eye (env FOLK_EYE=3): the iris three rows, its light at the bottom, the white beside the top two
+    // a taller eye (env FOLK_EYE=3; Heph 2026-12-19: "widen eyes vertically by 1px, be prepared to revert"): the
+    // iris three rows, its light at the bottom, the white beside all three
     if std::env::var("FOLK_EYE").as_deref() == Ok("3") {
-        left = vec![(-1, 0, soft), (0, 0, top), (1, 0, top), (-1, 1, white), (0, 1, iris[0]), (1, 1, iris[0]), (-1, 2, white), (0, 2, iris[1]), (1, 2, iris[1]), (0, 3, iris[2]), (1, 3, iris[2])];
+        left = vec![(-1, 0, soft), (0, 0, top), (1, 0, top), (-1, 1, white), (0, 1, iris[0]), (1, 1, iris[1]), (-1, 2, white), (0, 2, iris[1]), (1, 2, iris[1]), (-1, 3, white), (0, 3, iris[1]), (1, 3, iris[2])];
     }
     if male {
         let brow = mix(hair[0], skin[1], 0.25);
