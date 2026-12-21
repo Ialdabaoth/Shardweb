@@ -2106,30 +2106,32 @@ pub fn stance(who: &str, k: usize) -> Pose {
             // shoulders roll with it and nothing ever locks
             let up = 0.5 - 0.5 * a.cos();
             let _arm = 0.5 - 0.5 * (a - 0.7).cos();
-            let bend = 0.8 * (1.0 - up);
-            let wide = 0.78 - 0.58 * up;
+            let bend = 0.2 + 0.25 * (1.0 - up);
+            let wide = 0.3 - 0.1 * up;
             p.turn[THIGH_R] = [bend, wide, 0.0];
             p.turn[THIGH_L] = [bend, -wide, 0.0];
             p.turn[SHIN_R] = [-2.0 * bend, -wide * 0.45, 0.0];
             p.turn[SHIN_L] = [-2.0 * bend, wide * 0.45, 0.0];
-            p.turn[FOOT_R] = [bend - 0.95 * up, -wide * 0.55, 0.3 + wide * 0.6];
-            p.turn[FOOT_L] = [bend - 0.95 * up, wide * 0.55, -0.3 - wide * 0.6];
+            p.turn[FOOT_R] = [bend - 0.5 * up, -wide * 0.55, 0.3 + wide * 0.6];
+            p.turn[FOOT_L] = [bend - 0.5 * up, wide * 0.55, -0.3 - wide * 0.6];
             // One wave runs up her (Heph 2026-12-18 on v70: "Still needs more spine-to-arm flow cohesion"): the
             // hand change is not the arms' own doing. It starts in the hips as she pushes up out of the plie,
             // and each joint above takes it a beat later: waist, chest, shoulder, elbow, hand, like a whip.
             // `w(lag)` is that one change, 0 = guard, 1 = crane, seen `lag` later.
             let e = |u: f32| u * u * (3.0 - 2.0 * u);
             let w = |lag: f32| e(0.5 - 0.5 * (a - lag).cos());
-            let (hip, waist, chest) = (w(0.15), w(0.4), w(0.65));
+            let chest = w(0.65);
             // (guard: her left side leads, the right fist drawn back with its shoulder; crane: the right side
             // comes through and lifts, the ribs opening under the rising arm)
-            p.shift = [-1.2 + 2.4 * hip, 0.0, 0.0];
-            let yaw = [-0.28 + 0.5 * hip, -0.18 + 0.36 * waist, -0.32 + 0.6 * chest];
-            p.turn[PELVIS] = [0.0, -0.1 + 0.2 * hip, yaw[0]];
-            p.turn[TORSO] = [0.12 * waist - 0.14, 0.1 - 0.2 * waist, yaw[1]];
-            p.turn[CHEST] = [0.3 * chest - 0.1, 0.12 - 0.3 * chest, yaw[2]];
+            // (Heph 2026-12-20 on the rebuilt folk: "her stance is still super drunk". With a head a third of her
+            // height, the hips sliding side to side, the pelvis rolling and the shoulders counter-turning read as
+            // reeling. She now stays square and centred: the wave only runs up and down her, no sway or roll.)
+            p.shift = [0.0; 3];
+            p.turn[PELVIS] = [0.0, 0.0, 0.0];
+            p.turn[TORSO] = [-0.04, 0.0, 0.0];
+            p.turn[CHEST] = [0.08 * chest - 0.02, 0.0, 0.0];
             // (her eyes stay on you: the head undoes most of the turn, and tips with the chest)
-            p.turn[HEAD] = [0.05 + 0.2 * w(0.8), 0.0, -0.85 * (yaw[0] + yaw[1] + yaw[2])];
+            p.turn[HEAD] = [0.03 + 0.08 * w(0.8), 0.0, 0.0];
             // The arms are kung fu, the legs are ballet ("Monk's arms feel weirdly nonmartial" of the old port
             // de bras). Guard: left palm out before her chin on a bent elbow, right fist chambered at her
             // ribs. Crane ("white crane spreads its wings"): the right rises past her side to a bent block
