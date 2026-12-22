@@ -102,8 +102,18 @@ A lamp in the art (`emissive`) always glows. One that can be put out needs a sec
 
 ## nOvum: the whole picture first
 
-Before changing any detail (a face, a limb, a texture), render the whole screen and look at it. If the picture as a
-whole does not read, say so to Heph first, even when the request was about a detail.
+What Heph asked for, and it holds for the whole screen, not only the part being worked on: calm colour in slow drifts,
+a fine grain, no speckle; no black outlines; trees must not block the action; Secret of Mana and Chrono Trigger warmth, a
+playable Ghibli film.
+
+For any request about how it looks, one pass, then stop:
+
+1. Render the whole screen (below) and put it beside `docs/field-1.png`.
+2. Name the one biggest difference that makes ours read worse. If it is not what the request was about, tell Heph.
+3. Fix the request, or that difference if Heph agrees it comes first. Render once more to see that it worked.
+4. Show Heph before and after. Do not grade your own picture and go round again: Heph says what is next.
+
+A request that names a small part ("move it 128 px so the trees dont block") is about its reason. Meet the reason.
 
 ```
 cargo run --release --example genesis -- --export 7 200     # once: out/shard-7.bin
