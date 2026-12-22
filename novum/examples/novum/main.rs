@@ -3233,7 +3233,7 @@ fn compose_meadow(assets: &Assets, scene: &mut Scene, centre: [f32; 2], trees: &
     };
     let clear = |p: [f32; 2]| dry(p[0], p[1]) && trees.iter().all(|t| (t[0] - p[0]).powi(2) + (t[1] - p[1]).powi(2) > 49.0);
     // tall grass in big masses, nothing between them
-    let step = 6.5;
+    let step = 6.6;
     let n = (reach / step) as i32;
     for j in -n..=n {
         for i in -n..=n {
@@ -3244,9 +3244,10 @@ fn compose_meadow(assets: &Assets, scene: &mut Scene, centre: [f32; 2], trees: &
             }
             let mass = noise(p[0], p[1], 85.0, 3) * 0.75 + noise(p[0], p[1], 32.0, 4) * 0.25;
             if mass > 0.585 {
-                plant(scene, "grown-grass", 0, p, i);
-            } else if mass > 0.565 && h(i, j, 5) < 0.12 {
-                plant(scene, "grown-fern", 0, p, i);
+                // one colour to a mass: green mostly, some gold, some blue-green (the plain painted grass: the grown
+                // kind has pale seed heads, which turn to speckle when it stands this thick)
+                let kind = noise(p[0], p[1], 150.0, 8);
+                plant(scene, "grass", if kind > 0.62 { 1 } else if kind < 0.36 { 2 } else { 0 }, p, i);
             }
         }
     }

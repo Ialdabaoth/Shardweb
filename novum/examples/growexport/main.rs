@@ -334,7 +334,7 @@ fn half_height(s: &Sheet) -> Sheet {
 /// Boulders (land.rs rocks): a few lumps run together and cut in facets, warm pale stone lit by its normals; the
 /// mossy ones green wherever they face up.
 fn boulders(out: &mut Vec<Value>) {
-    const STONE: [[u8; 3]; 4] = [[66, 54, 66], [128, 108, 104], [190, 168, 146], [236, 222, 196]];
+    const STONE: [[u8; 3]; 4] = [[46, 48, 68], [84, 92, 112], [132, 144, 158], [196, 206, 208]];
     const MOSSY: [[u8; 3]; 4] = [[30, 66, 58], [58, 112, 60], [104, 158, 66], [164, 200, 92]];
     for shape in 0..3i32 {
         for mossy in [false, true] {

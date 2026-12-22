@@ -40,6 +40,7 @@
   <button class="scene" data-pack="meadow-wm" data-line="PLAY=1&MEADOW_CAST=wm" data-acts="Bless,Fear,Heal,Cleanse">White Mage<small>four buttons: bless, fear, heal, cleanse</small></button>
   <button class="scene" data-pack="meadow-rm" data-line="PLAY=1&MEADOW_CAST=rm" data-acts="Shield,Smite,Hero">Red Mage<small>three buttons: shield dome, smite, heroism</small></button>
   <button class="scene" data-pack="meadow-fighter" data-line="PLAY=1&MEADOW_CAST=fighter" data-acts="">Fighter<small>walk only for now</small></button>
+  <label><input type="checkbox" id="old">Old layout (the meadow before the redo, to compare)</label>
   <label><input type="checkbox" id="watch">Just watch (the character plays by itself, no controls)</label>
   <label><input type="checkbox" id="half">30 frames a second (cooler phone, longer battery)</label>
   <label><input type="checkbox" id="noglow">Light grid off (spells and glows stop lighting the ground)</label>
@@ -142,7 +143,7 @@
       // picture px are drawn as whole blocks of screen px: about 200 px across the short side, or 300 when finer
       const canvas = $("game");
       const playing = !$("watch").checked;
-      const line = ["scene=meadow", "PICTURE_SHORT=" + ($("fine").checked ? 300 : 200), "DAY=0.7", "OUTLINE=sel", playing ? button.dataset.line : button.dataset.line.replace("PLAY=1&", ""), $("half").checked ? "HALF_RATE=1" : "", $("noglow").checked ? "GLOW=0" : ""].filter(Boolean).join("&");
+      const line = ["scene=meadow", "PICTURE_SHORT=" + ($("fine").checked ? 300 : 200), "DAY=0.7", "OUTLINE=sel", $("old").checked ? "" : "COMPOSE=1&MEADOW_AT=440,600", playing ? button.dataset.line : button.dataset.line.replace("PLAY=1&", ""), $("half").checked ? "HALF_RATE=1" : "", $("noglow").checked ? "GLOW=0" : ""].filter(Boolean).join("&");
       const { default: init, novum_start, novum_pad } = await import("./novum.js");
       if (playing) controls(novum_pad, button.dataset.acts.split(",").filter(Boolean));
       const quiet = async (f) => {

@@ -188,22 +188,22 @@ fn fs(in: Out) -> Targets {
     let n2 = vn(vec2<f32>(u / 4.0 + 31.0, v / 2.0 - t * 0.6));
     let nn = n1 * 0.6 + n2 * 0.4;
     let deep = select(0.2, clamp((hs.y - hs.x) / 7.0, 0.0, 1.0), water);
-    bias_f = 120.0 + (nn - 0.5) * 84.0 - deep * 46.0;
-    let fc = floor(vec2<f32>(u / 3.0, v / 2.0));
+    bias_f = 112.0 + (nn - 0.5) * 60.0 - deep * 46.0;
+    let fc = floor(vec2<f32>(u / 5.0, v));
     let fh = hash(fc);
-    if (fh > 0.88 && fract(fh * 37.0 + t * 0.9) < 0.4 && nn > 0.45) { bias_f = 255.0; }
+    if (fh > 0.965 && fract(fh * 37.0 + t * 0.9) < 0.4 && nn > 0.5) { bias_f = 215.0; }
     var bank = false;
     if (water) {
       bank = hs.y - hs.x < 0.2 + 0.7 * n2;
     } else {
-      let e = 3.0 + 2.0 * n2;
+      let e = 1.0 + 1.2 * n1;
       bank = !stream_at(w0 + vec2<f32>(e, 0.0)) || !stream_at(w0 - vec2<f32>(e, 0.0)) || !stream_at(w0 + vec2<f32>(0.0, e)) || !stream_at(w0 - vec2<f32>(0.0, e));
     }
-    if (bank && n1 + n2 * 0.5 > 0.9) { bias_f = 255.0; }
+    if (bank) { bias_f = select(70.0, 200.0, n1 > 0.62); }
     // under a fall the water boils white, thinning downstream
     if (stream) {
       let above = max(heights(w0 - dir * 5.0).x, heights(w0 - dir * 10.0).x) - hs.x;
-      if (above > 3.0 && n2 + n1 * 0.4 > 0.42) { bias_f = 255.0; }
+      if (above > 3.0 && n2 + n1 * 0.4 > 0.72) { bias_f = 240.0; }
     }
   }
   let bias = u32(clamp(bias_f, 1.0, 255.0));

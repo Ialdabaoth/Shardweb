@@ -116,8 +116,10 @@ COMPOSE=1 MEADOW_AT=440,600 PLAY=1 MEADOW_CAST=monk OUTLINE=sel \
   and the player. `docs/field-1.png` is the picture to compare with.
 - `COMPOSE=1` (`compose_meadow` in `examples/novum/main.rs`) lays the meadow out that way. It is off by default, so the
   old layout is there to compare. `MEADOW_AT=x,y` moves the start.
-- Still wrong with it, in order: the tall grass is speckled, the water breaks up into bright specks, and the Monk is
-  close in colour to the rocks.
+- The phone page (`examples/novum/web/index.html`) uses it unless "Old layout" is ticked.
+- Fixed after the first pass: speckled tall grass (now the plain painted grass, one colour to a mass), water that was
+  mostly white flecks, and rocks the colour of the Monk (now cool grey).
+- Next in order: the stair-stepped patches of bare earth on slopes, and the streams, which show as separate pools.
 
 ## Rules and traps
 
