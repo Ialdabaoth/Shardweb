@@ -100,6 +100,25 @@ New objects are drawn in a page like `art/field-objects.html`:
 
 A lamp in the art (`emissive`) always glows. One that can be put out needs a second object without it: change `Object::def`.
 
+## nOvum: the whole picture first
+
+Before changing any detail (a face, a limb, a texture), render the whole screen and look at it. If the picture as a
+whole does not read, say so to Heph first, even when the request was about a detail.
+
+```
+cargo run --release --example genesis -- --export 7 200     # once: out/shard-7.bin
+cargo run --release --example growexport                    # once: the grown art
+COMPOSE=1 MEADOW_AT=440,600 PLAY=1 MEADOW_CAST=monk OUTLINE=sel \
+  target/release/examples/novum --bench --scene meadow --size 640x360 --day 0.7 --frames 60 --shot out/m.png --shot-scale 2
+```
+
+- What makes it read: open ground, a few big masses of one kind each, rocks in groups, nothing tall between the camera
+  and the player. `docs/field-1.png` is the picture to compare with.
+- `COMPOSE=1` (`compose_meadow` in `examples/novum/main.rs`) lays the meadow out that way. It is off by default, so the
+  old layout is there to compare. `MEADOW_AT=x,y` moves the start.
+- Still wrong with it, in order: the tall grass is speckled, the water breaks up into bright specks, and the Monk is
+  close in colour to the rocks.
+
 ## Rules and traps
 
 - The world is in px, x right and y down the screen; `alt` is height above the ground. One art px is one picture px: do not scale art to

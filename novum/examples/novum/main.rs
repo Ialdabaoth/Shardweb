@@ -3050,6 +3050,11 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
             flowers.push(p);
         }
     }
+    // COMPOSE=1: one thing loud at a time. Open lawn first, then a few big drifts of one kind each, boulders in a
+    // few groups, and nothing tall standing between the camera and the player
+    if susuki::app::var("COMPOSE").is_ok_and(|v| v != "0") {
+        compose_meadow(assets, scene, centre, &trees, &tree_defs, &mut flowers, spacing, &|x, y| dry(x, y), &|x, y| land.stand(x, y));
+    }
     // everything small that grows near her leans in the wind and away from her
     for o in scene.objects.iter_mut() {
         let def = &assets.defs[o.def];
@@ -3178,6 +3183,86 @@ fn meadow(assets: &Assets, args: &Args) -> Result<Setup, String> {
     setup.play = Some(Box::new(Meadow { mage, land, bugs, walk, idle, strands, walk_roots, idle_roots, stops, leg: 0, pos: centre, turn: 0.0, rest: 2.0, t: 0.0, spacing, night, look: centre, player }));
     setup.scale = 3.0;
     Ok(setup)
+}
+
+/// See COMPOSE in `meadow`.
+#[allow(clippy::too_many_arguments)]
+fn compose_meadow(assets: &Assets, scene: &mut Scene, centre: [f32; 2], trees: &[[f32; 2]], tree_defs: &[usize], flowers: &mut Vec<[f32; 2]>, spacing: f32, dry: &dyn Fn(f32, f32) -> bool, stand: &dyn Fn(f32, f32) -> f32) {
+    use susuki::scene::{Motion, Object};
+    let h = |x: i32, y: i32, salt: u32| -> f32 {
+        let mut h = (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B) ^ salt.wrapping_mul(0xC2B2_AE35);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        (h & 0xFFFF) as f32 / 65536.0
+    };
+    // value noise, smooth, 0..1
+    let noise = |x: f32, y: f32, size: f32, salt: u32| -> f32 {
+        let (u, v) = (x / size, y / size);
+        let (i, j) = (u.floor(), v.floor());
+        let (s, t) = (u - i, v - j);
+        let (s, t) = (s * s * (3.0 - 2.0 * s), t * t * (3.0 - 2.0 * t));
+        let (i, j) = (i as i32, j as i32);
+        let top = h(i, j, salt) * (1.0 - s) + h(i + 1, j, salt) * s;
+        let low = h(i, j + 1, salt) * (1.0 - s) + h(i + 1, j + 1, salt) * s;
+        top * (1.0 - t) + low * t
+    };
+    let reach = 460.0;
+    let far = |p: [f32; 2]| ((p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2)).sqrt();
+    let defs = &assets.defs;
+    scene.objects.retain(|o| {
+        let def = &defs[o.def];
+        let d = far(o.pos);
+        if d > reach {
+            return true;
+        }
+        if tree_defs.contains(&o.def) {
+            let (dx, dy) = (o.pos[0] - centre[0], o.pos[1] - centre[1]);
+            return !(dy > -20.0 && dy < 250.0 && dx.abs() < 80.0) && d > 45.0;
+        }
+        if def.id.starts_with("grown-boulder") || def.id.starts_with("grown-mossrock") {
+            return d > 60.0 && noise(o.pos[0], o.pos[1], 95.0, 7) > 0.76;
+        }
+        !(def.top < 20 && !def.id.starts_with("shard-"))
+    });
+    flowers.clear();
+    let mut plant = |scene: &mut Scene, id: &str, paint: usize, p: [f32; 2], salt: i32| {
+        let Some(def) = assets.def(id) else { return };
+        let r = h(p[0] as i32 * 3 + salt, p[1] as i32 * 5, 31);
+        scene.objects.push(Object { tall: seeded_tall(p), def, paint, pos: p, turn: r * 6.283, alt: stand(p[0], p[1]) * spacing, phase: 0.0, motion: Motion::Still, sway: Some(0.8), flash: 0.0, solid: None, scale: 1.0 });
+    };
+    let clear = |p: [f32; 2]| dry(p[0], p[1]) && trees.iter().all(|t| (t[0] - p[0]).powi(2) + (t[1] - p[1]).powi(2) > 49.0);
+    // tall grass in big masses, nothing between them
+    let step = 6.5;
+    let n = (reach / step) as i32;
+    for j in -n..=n {
+        for i in -n..=n {
+            let p = [centre[0] + (i as f32 + h(i, j, 1) - 0.5) * step, centre[1] + (j as f32 + h(i, j, 2) - 0.5) * step];
+            let d = far(p);
+            if d > reach || d < 34.0 || !clear(p) {
+                continue;
+            }
+            let mass = noise(p[0], p[1], 85.0, 3) * 0.75 + noise(p[0], p[1], 32.0, 4) * 0.25;
+            if mass > 0.585 {
+                plant(scene, "grown-grass", 0, p, i);
+            } else if mass > 0.565 && h(i, j, 5) < 0.12 {
+                plant(scene, "grown-fern", 0, p, i);
+            }
+        }
+    }
+    // flowers: a few drifts, one kind and one colour to each, set apart from each other
+    let beds: [(&str, usize, f32, f32, f32); 6] = [("grown-lupine", 0, -92.0, -38.0, 30.0), ("flowers", 0, 84.0, 46.0, 26.0), ("grown-daisy", 0, 40.0, -96.0, 28.0), ("grown-daisy", 0, -150.0, 95.0, 34.0), ("grown-lupine", 0, 190.0, -60.0, 32.0), ("flowers", 1, -40.0, 170.0, 28.0)];
+    for (n, (id, paint, x, y, size)) in beds.iter().enumerate() {
+        let count = (size * size / 14.0) as i32;
+        for k in 0..count {
+            let (a, r) = (h(k, n as i32, 11) * 6.283, size * h(k, n as i32, 12).sqrt());
+            let p = [centre[0] + x + r * a.cos() * 1.5, centre[1] + y + r * a.sin() * 0.8];
+            if clear(p) {
+                plant(scene, id, *paint, p, k);
+                flowers.push(p);
+            }
+        }
+    }
 }
 
 /// The wind at a place, as slices.wgsl bends the grass by it (the same gusts rolling downwind), 0..strength along
